@@ -19,6 +19,10 @@
 
 สถานะ “มีโค้ด” หมายถึงพบ implementation ไม่ใช่ยืนยันผ่านการเดโม; “มีแผน” หมายถึง requirement ถูกออกแบบไว้ แต่ยังใช้แทน implementation ไม่ได้
 
+> **D027 (26 พ.ย.):** แยกสถานีชั่งออกจากสายพาน — ชนิดเซนเซอร์ทั้ง 5, การแบ่ง Node/Gateway และ topics ไม่เปลี่ยน (ข้อ 1–4, 10 คงเดิม); เปลี่ยนเฉพาะตำแหน่งติดตั้ง (Load cell ที่ฐานชั่ง, E18/SRF05/กล้องที่จุดวางบนสายพาน) และ AS5600 ใช้ยืนยันมุมสายพาน HOME/A/B/HOLD; ยังไม่มีเซนเซอร์ช่องปลายทาง (`destination_sensed=false`)
+
+> **D028 (27 พ.ย.):** สายพานเป็น MG996R 360° — AS5600 เป็น feedback ปิดลูปจริง (นับรอบ `position_deg` ที่ Gateway 20 Hz) ชนิดเซนเซอร์/topics ไม่เปลี่ยน (`sorter/gateway` เพิ่มฟิลด์ `position_deg`, `position_restored`)
+
 | ข้อ | คะแนน | เกณฑ์ | สิ่งที่พบ / สถานะ | หลักฐานที่ยังต้องมี |
 |---|---:|---|---|---|
 | 1 | 1 | เซนเซอร์ต่างชนิดอย่างน้อย 5 | มีแบบ/โค้ด: Load cell, E18, HY-SRF05 (D024 แทน VL53L0X), AS5600, BH1750; E18 ตัวเดียวที่ถาดตาม D011 ไม่ใช้กล้อง/Servo/ปุ่มเพิ่มจำนวน | อ่านค่าจริงทั้งห้าชนิดในระบบเดียว |
@@ -65,7 +69,7 @@ PDF ระบุส่ง slides และ video ใน myCourseVille **9 ธั
 | sorter/weight | Load cell ผ่าน HX711 | ESP32 → Pi backend | น้ำหนัก g, valid, stable; วาง/ยกน้ำหนักให้ค่าจริงเปลี่ยน ใช้สร้าง job เมื่อนิ่ง |
 | sorter/height | HY-SRF05 | ESP32 → Pi backend | distance_mm/height_mm/valid; เปลี่ยนระยะหรือกล่องเพื่อให้เห็นต้นทางอิสระจากน้ำหนัก |
 | sorter/passage | E18-D80NK | ESP32 → Pi backend | active ของ `tray` (D011) และ events; วาง/ยกกล่องแล้วให้ backend รับการเปลี่ยนจริง |
-| sorter/gateway | AS5600 + BH1750 | Pi gateway process → Pi backend ผ่าน broker | angle_deg/light_lux และ valid; หมุนแม่เหล็ก/เปลี่ยนแสงให้เห็นข้อมูล Gateway จริง |
+| sorter/gateway | AS5600 + BH1750 | Pi gateway process → Pi backend ผ่าน broker | angle_deg/position_deg (นับรอบ, D028)/light_lux และ valid; หมุนแม่เหล็ก/เปลี่ยนแสงให้เห็นข้อมูล Gateway จริง |
 
 สามรายการแรกมาจาก sensor sources คนละชนิด ไม่ใช่สร้างสามชื่อให้ค่าตัวเดียว นี่เป็นหลักฐานหลักที่แข็งแรงกว่าการนับ sorter/cmd, sorter/ack หรือ sorter/status ซึ่งเป็น control/status topics
 

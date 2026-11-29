@@ -1,11 +1,13 @@
 export type TargetBin = "A" | "B" | "HOLD";
+export type AnglePoint = TargetBin | "HOME";
 export type Metric = "weight_g" | "height_mm" | "angle_deg" | "light_lux";
 
 export interface HubConfig extends Record<string, unknown> {
   mode: "bench" | "ai";
   max_weight_g: number | null;
   max_height_mm: number | null;
-  target_angles_deg: Record<TargetBin, number | null>;
+  min_light_lux?: number | null;
+  target_angles_deg: Partial<Record<AnglePoint, number | null>>;
 }
 
 export interface Job extends Record<string, unknown> {
@@ -18,6 +20,14 @@ export interface Job extends Record<string, unknown> {
   reason?: string | null;
 }
 
+export interface JobPage {
+  items: Job[];
+  total: number;
+  page: number;
+  page_size: number;
+  pages: number;
+}
+
 export interface HubSnapshot {
   state: string;
   paused: boolean;
@@ -27,6 +37,7 @@ export interface HubSnapshot {
   config: HubConfig;
   influx_status: string;
   pending_command: Record<string, unknown> | null;
+  drive?: { speed: number; point: string | null; manual_goto: string | null; error: string | null };
 }
 
 export interface History {

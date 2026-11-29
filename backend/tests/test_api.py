@@ -18,7 +18,7 @@ class ApiTests(unittest.TestCase):
         (root / "config.json").write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
         store = MagicMock()
         store.unfinished.return_value = []
-        store.jobs.return_value = []
+        store.jobs.return_value = {"items": [], "total": 0, "page": 1, "page_size": 20, "pages": 1}
         store.influx_status = "TEST"
         patches = [patch.object(hub, "ROOT", root), patch.object(hub, "Store", return_value=store),
                    patch.object(hub.mqtt, "Client"), patch.object(hub.threading, "Thread"),
@@ -76,7 +76,14 @@ class ApiTests(unittest.TestCase):
     def test_job_search_is_trimmed_and_bounded(self):
         response = self.client.get("/api/jobs?q=%20JOB-1%20")
         self.assertEqual(response.status_code, 200)
-        hub.Store.return_value.jobs.assert_called_with("JOB-1")
+        hub.Store.return_value.jobs.assert_called_with("JOB-1", 1, 20)
+
+        response = self.client.get("/api/jobs?page=3&page_size=10")
+        self.assertEqual(response.status_code, 200)
+        hub.Store.return_value.jobs.assert_called_with("", 3, 10)
+
+        for bad in ("page=0", "page=x", "page_size=0", "page_size=101"):
+            self.assertEqual(self.client.get("/api/jobs?" + bad).status_code, 400, bad)
 
         response = self.client.get("/api/jobs?q=" + "x" * 121)
         self.assertEqual(response.status_code, 400)

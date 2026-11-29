@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
+import { CameraPanel } from "@/features/dashboard/CameraPanel";
 
 // Test bench for the AI team: one image -> PaddleOCR -> Gemini extraction -> demo registry.
 // Calls Flask POST /api/ai/test; it never creates jobs or moves motors.
@@ -89,6 +90,8 @@ export function OcrTestPage() {
         {/* eslint-disable-next-line @next/next/no-img-element -- local preview of the uploaded file */}
         {preview && <img src={preview} alt="ภาพที่เลือก" style={{ maxWidth: "100%", maxHeight: 360, objectFit: "contain", borderRadius: 12 }} />}
       </section>
+
+      <CameraPanel />
 
       {report && (
         <>

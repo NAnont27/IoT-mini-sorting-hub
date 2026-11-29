@@ -1,6 +1,6 @@
 # AGENTS.md — Mini Sorting Hub
 
-อัปเดตล่าสุด: **25 พฤศจิกายน 2026 (Asia/Bangkok)**
+อัปเดตล่าสุด: **28 พฤศจิกายน 2026 (Asia/Bangkok)**
 
 ไฟล์ handoff เดียวของโปรเจกต์สำหรับคนและ agent ที่มาทำต่อ ไม่สร้าง `Agent.md`/`agent.md` ซ้ำ; `frontend/AGENTS.md` เป็นกฎ framework ของ Next.js เท่านั้น
 
@@ -23,6 +23,16 @@
 ---
 
 ## Latest Handoff — อ่านก่อนทำต่อ
+
+**D031 28 พ.ย. — กลับขาเดิม:** ผู้ใช้ลอง TRIG 21 / ECHO 18 แล้วค่าไม่ตรง ติด ๆ ดับ จึงกลับเป็น SRF05 TRIG **12** / ECHO **13**, ปุ่มพัก **10** (D024); firmware/เอกสารคืนแล้ว ยังไม่ upload. (ประวัติ D030:) SRF05 TRIG 12→**GPIO21** (เดิมตั้ง 10 แล้วเปลี่ยนเป็น 21), ECHO 13→**GPIO18** (ผ่าน 10k/15k เหมือนเดิม); ปุ่มพัก 10→**GPIO12**; GPIO13 ว่าง. แก้ hub_node, bench 03e/06, pin map และคู่มือแล้ว — **ยังไม่ compile/upload/ย้ายสายจริง**; ย้ายสายตอนถอดไฟทุกแหล่ง
+
+**D029 28 พ.ย. — วัดทุกอย่างที่ที่ชั่ง:** SRF05, BH1750 และกล้องย้ายไปอยู่เหนือที่ชั่ง; E18 คงที่จุดวางบนสายพาน. ลำดับใหม่: วางบนที่ชั่ง → น้ำหนักนิ่ง → บันทึกน้ำหนัก/ความสูง/แสงครั้งเดียว (สูงเกิน max = BLOCKED ไม่สร้าง job; แสงต่ำกว่า `min_light_lux` = เตือนอย่างเดียว `light_low`) → WAIT_DECISION/WAIT_VISION (ถ่าย OCR ตอนกล่องอยู่บนที่ชั่ง; ยกออกก่อนได้ช่อง → FAULT `PARCEL_REMOVED_BEFORE_DECISION`) → WAIT_TRANSFER (ยกไปสายพานภายใน 60 s) → POSITION … เหมือนเดิม. backend 57 tests, typecheck/lint ผ่าน — **ยังไม่ deploy/ทดสอบอุปกรณ์**; ต้องย้าย SRF05 แล้วกด `H` ใหม่ตอนที่ชั่งว่าง, ปรับโฟกัสกล้องตามระยะใหม่
+
+**Mock data 28 พ.ย.:** `ai/fixtures/registry_demo.csv` เพิ่มผู้พักสมมติ R006–R034 (ชั้น 1–6, คง R001–R005 ของ tests); `backend/seed_mock_jobs.py` เติม job สมมติ `MOCK-…` (detail `mock: true`) ลง `backend/data/hub.sqlite3` บน Pi, ลบด้วย `--clear` — **ห้ามใช้เป็นหลักฐาน Metric**; ต้อง restart worker/test server หลังแก้ทะเบียน
+
+**D028 27 พ.ย. — สายพานใช้ MG996R 360° (continuous):** เพลา AS5600 หมุนเกิน 1 รอบระหว่าง HOME→HOLD จึงเปลี่ยนเป็นปิดลูปที่ backend: gateway อ่าน AS5600 ~100 Hz, unwrap เป็น `position_deg` สะสมหลายรอบ ส่ง 20 Hz (จำรอบไว้ที่ `gateway/data/position.json`; ถ้าแม่เหล็กขยับตอน gateway ปิด → `position_restored=false` → BLOCKED จนกด Re-home); controller ส่ง `DRIVE {speed,ttl_ms}` ทุก ~0.15 s (เร็ว 60 / ช้า 25 ในระยะ 90° / หยุดในค่าคลาดเคลื่อน) ESP32 หยุดเองเมื่อ TTL หมด (≤500 ms) ด้วยการส่ง pulse neutral ค้าง (28 พ.ย. เลิก detach: ผู้ใช้รายงานกดแล้วหมุนไม่หยุด); ปุ่ม ■ หยุด บนเว็บ (`stop` ใช้ได้ทุกสถานะ) + Serial `X` หยุด / `N <us>` ตั้ง neutral ถ้าคืบ; fault ใหม่ `DRIVE_WRONG_DIRECTION` (ห่างเป้าเพิ่ม >45°) แก้ด้วยปุ่มสลับทิศ; เว็บมีปุ่มกดค้าง หมุนซ้าย/ขวา (+โหมดช้า), จำตำแหน่ง HOME/A/B/HOLD, ไปที่ตำแหน่ง, สลับทิศ, Re-home; `servo_test` เหลือเฉพาะตัวปัด. backend 54 tests, frontend typecheck/lint ผ่าน — **ยังไม่ compile/deploy/ทดสอบมอเตอร์จริง**; ค่ามุมเดิมใน `config.json` บน Pi ใช้ไม่ได้ ต้องจำตำแหน่งใหม่ทั้ง 4 จุด; ถ้าสายพานคืบตอนหยุดให้ปรับ `DRIVE_STOP_US` ใน firmware
+
+**D027 26 พ.ย. — แยกสถานีชั่ง:** Load cell+HX711 อยู่ฐานแยก; E18 (GPIO11), SRF05 และกล้องอยู่ที่จุดวางบนสายพาน; คนยกกล่องจากที่ชั่งไปวางบนสายพาน ทีละกล่อง; AS5600 จำมุม 4 จุด HOME/A/B/HOLD. แก้ใน source แล้ว: controller (WAIT_TRANSFER, RETURN, fault ใหม่ TRANSFER_TIMEOUT / HEIGHT_EXCEEDS_LIMIT / RETURN_ANGLE_TIMEOUT, ตัด WAIT_CLEAR และ PARCEL_MISSING_BEFORE_RELEASE), hub (`save_angle_for` รับ HOME), firmware (CHUTE_HOME 0, A/B/HOLD = 60/120/180, COMPLETE/RESET/boot กลับ HOME), frontend (ข้อความสายพาน/ตัวปัด, ปุ่มจำมุม HOME) — backend 47 tests ผ่าน, typecheck/lint ผ่าน; **ยังไม่ deploy/compile/ทดสอบอุปกรณ์** และ `config.json` บน Pi ต้องจำมุม HOME ใหม่ (ระบบจะ BLOCKED จนกว่าจะบันทึก)
 
 **AI/OCR 25 พ.ย. (D025/D026):** โหมด AI ครบใน source: กล้อง Pi → `/api/camera/capture` → vision worker บน**คอม** (OpenCV + PaddleOCR PP-OCRv5 th → Gemini Flash-Lite → resolver) → `/api/ai/result` → controller; หน้า `/ocr-test` ทดสอบภาพเดียวผ่าน `ai/run_test_server.py` (:5100) PaddlePaddle **segfault บน Pi 5** จึงไม่รัน OCR บน Pi; ทดสอบในเครื่องผ่าน (ภาพสมมติ → RESOLVED/A) ยังไม่ทดสอบกล้องจริง/กล่องจริง/ESP32 ในโหมด AI
 
@@ -61,7 +71,7 @@
 1. ~~E18~~ ✅ 24 พ.ย.
 2. SRF05: ต่อวงจร ECHO 10k/15k → `03e` วัดได้นิ่ง → upload `hub_node` → `H` ถาดว่าง
 3. ~~HX711~~ ✅ 25 พ.ย.
-4. AS5600: ให้ valid → ใช้ปุ่มทดสอบ Servo พาแกนไป 60/90/120 แล้ว "จำมุม" A/B/HOLD → ตั้ง max weight/height
+4. AS5600: ให้ valid → deploy D028 (backend + gateway + firmware) → กดค้างหมุนซ้าย/ขวา จำตำแหน่ง HOME/A/B/HOLD → "ไปที่" ตรวจ → ตั้ง max weight/height
 5. ลบ flag `BENCH_SKIP_SENSOR_CHECKS` แล้วให้กล่องแดงหายเองโดยไม่ข้าม
 6. คู่มือขั้น 16: ทดสอบครบ flow + กรณี fault
 7. AI เข้า flow: source พร้อม (25 พ.ย.) → ติดตั้ง Paddle/google-genai บน Pi, รัน worker, สลับ mode ai แล้วทดสอบกล่องจริง
@@ -142,17 +152,21 @@ flowchart TB
 
 ```text
 PAUSED_OPERATOR → กดเริ่ม → IDLE
-→ วางกล่อง: IR ถาด = true + น้ำหนัก ≥ min และนิ่ง → สร้าง job_id → WAIT_DECISION
-→ เลือก A/B/HOLD บนเว็บ → POSITION: MG996R → AS5600 มุมถูกและนิ่งตาม dwell
-→ ยังมีกล่องบนถาด → RELEASE: MG90S เปิด → VERIFY_EXIT
-→ ยกกล่องออก: IR ถาด = false + น้ำหนัก < min → WAIT_CLEAR → COMPLETE ปิดประตู → บันทึก → IDLE
+→ (D029) วางกล่องบนที่ชั่ง: น้ำหนัก ≥ min และนิ่ง + ความสูงไม่เกิน max + IR สายพานว่าง → สร้าง job_id (บันทึกน้ำหนัก/ความสูง/แสง; แสงน้อย = เตือน)
+→ WAIT_DECISION / WAIT_VISION: กล่องยังอยู่บนที่ชั่ง กล้องถ่าย OCR (ยกออกก่อน → FAULT PARCEL_REMOVED_BEFORE_DECISION)
+→ ได้ A/B/HOLD → WAIT_TRANSFER: คนยกไปวางบนสายพาน: ที่ชั่งว่าง + IR สายพาน = true → POSITION: MG996R พาสายพาน → AS5600 มุมถูกและนิ่งตาม dwell (IR ว่างระหว่างนี้เป็นปกติ)
+→ RELEASE: MG90S ปัดลงช่อง → VERIFY_EXIT: IR สายพานว่าง → CLOSING (COMPLETE: เก็บตัวปัด + สายพานกลับ HOME)
+→ RETURN: AS5600 ยืนยัน HOME → บันทึกผล → IDLE
 ```
 
 | เงื่อนไข | ผล |
 |---|---|
 | ข้อมูลเซนเซอร์ stale/invalid, MQTT หลุด ระหว่าง job | FAULT `READINESS_LOST` |
 | มุมไม่ถึงภายในเวลา | FAULT `ANGLE_TIMEOUT` (ไม่เปิดประตู) |
-| กล่องหายจาก IR ถาดก่อนเปิดประตู | FAULT `PARCEL_MISSING_BEFORE_RELEASE` |
+| ไม่ยกกล่องไปสายพานภายใน `transfer_timeout_s` (60) | FAULT `TRANSFER_TIMEOUT` |
+| กล่องบนที่ชั่งสูงเกิน max | BLOCKED "Height exceeds bench limit" ไม่สร้าง job (D029; เดิม FAULT `HEIGHT_EXCEEDS_LIMIT`) |
+| ยกกล่องออกจากที่ชั่งก่อนได้ช่อง | FAULT `PARCEL_REMOVED_BEFORE_DECISION` |
+| สายพานไม่กลับ HOME ภายในเวลา | FAULT `RETURN_ANGLE_TIMEOUT` |
 | ยกออกไม่ทันเวลา | FAULT `PASSAGE_OR_CLEAR_TIMEOUT` |
 | คำสั่งไม่ได้ ACK | FAULT `COMMAND_TIMEOUT` (ไม่ retry อัตโนมัติ) |
 | ESP32 reboot กลาง job | FAULT `NODE_REBOOT` |
@@ -213,11 +227,13 @@ Project/
 |---|---|
 | HX711 DT / SCK | 4 / 5 |
 | MG90S ประตู / MG996R ราง | 6 / 7 (output แยกกัน; ถอดสาย tap 6–7 ก่อนใช้ firmware รวม) |
-| HY-SRF05 TRIG / ECHO | **12 / 13** (D024) — VCC=Adapter +5V; ECHO 5V ผ่าน `ECHO─10k─GPIO13─15k─GND`; OUT ไม่ใช้ |
+| HY-SRF05 TRIG / ECHO | **12 / 13** (D024; ลองย้าย 21/18 ตาม D030 แล้วกลับ D031) — VCC=Adapter +5V; ECHO 5V ผ่าน `ECHO─10k─GPIO13─15k─GND`; OUT ไม่ใช้ |
 | ปุ่มพัก NO → GND | 10, `INPUT_PULLUP` |
 | E18 ถาด `tray` | 11, `INPUT` ผ่านวงจร R v2 (GPIO8, 9, 14 ว่าง) |
 | LED เขียว / เหลือง / แดง | 15 / 16 / 17 ผ่าน R330Ω ดวงละตัว |
 
+- **D028: สายพาน = MG996R 360° (continuous)** บน GPIO7 attach 1000–2000 µs ตลอด หยุด = pulse neutral `driveStopUs` 1500 (ตั้งด้วย Serial `N <us>`, เก็บ NVS `stopus`) ± `DRIVE_SPAN_US` 500; ไม่มีมุมคำสั่งแล้ว ตำแหน่ง HOME/A/B/HOLD จำจาก AS5600 นับรอบ (`position_deg`) บนเว็บ; ประตู MG90S = ตัวปัด ขยับช้า 6°/10 ms
+- (เดิม D027: สายพาน 180° HOME 0 / A 60 / B 120 / HOLD 180 — superseded by D028)
 - ค่าใน firmware: ประตู ปิด 180 / เปิด 0 (25 พ.ย. ผู้ใช้ขอแกว่งจริง ~90° บนช่วง 1000–2000 µs); ราง A60 / B90 / HOLD120 (มุมคำสั่ง ไม่ใช่มุมสอบเทียบ)
 - 24 พ.ย.: MG996R ราง attach **600–2400 µs** (เดิม 1000–2000) เพื่อให้ได้ใกล้ 180°; MG90S ประตูคง 1000–2000 (ลอง 500–2400 แล้วผู้ใช้ขอคืนค่า 25 พ.ย.); ปุ่มทดสอบเว็บเหลือ 0°/180° — มุมคำสั่ง A/B/HOLD จึงได้ตำแหน่งจริงต่างจากเดิม ต้องจำมุมด้วย AS5600 ใหม่
 - เลี่ยง GPIO19/20 (USB), GPIO35–37 (Octal memory), ไม่ใช้ GPIO32/33 ของตัวอย่าง ESP32 รุ่นเก่า
@@ -266,6 +282,7 @@ BH1750 + AS5600 ขนานบนบัสเดียว: **pin1 = 3.3V, pin6 
 
 ### HX711 / SRF05 Calibration (Serial 115200, Newline)
 
+- `X` = หยุดสายพานทันที (ทุกสถานะ), `N <us>` = ตั้ง pulse หยุดของ MG996R 360° 1400–1600 เมื่อสายพานคืบ (D028)
 - `S` = พิมพ์สถานะเซนเซอร์ Node ทั้งหมด (NET/HX711/SRF05/IR/ปุ่ม/state) อ่านอย่างเดียว ใช้ได้แม้มี job; ไม่รวม AS5600/BH1750 ที่อยู่บน Pi
 - คำสั่งใน firmware รวมขณะไม่มี active job: `T` tare ถาดว่าง, `C <กรัม>` ด้วยน้ำหนักอ้างอิงที่ชั่งจริง, `H` ระยะ SRF05 ถาดว่าง, `R` ล้างค่าอ่าน SRF05
 - ถ้าไม่พร้อม firmware พิมพ์ `HX711 not ready: seen/samples/fresh/tared` หรือ `SRF05 not ready: echo/valid/fresh`
@@ -317,8 +334,10 @@ BH1750 + AS5600 ขนานบนบัสเดียว: **pin1 = 3.3V, pin6 
 | `target` A/B/HOLD | job อยู่ `WAIT_DECISION` (bench mode) |
 | `reset` | สถานะ FAULT + IR ถาดว่าง + ถาดชั่งว่าง |
 | `retry_ai` | `PAUSED_AI` |
-| `servo_test` (gate/chute, 0–180) | `PAUSED_OPERATOR` + ไม่มี job; fire-and-forget, ACK ≠ มุมจริง |
-| settings: max weight/height, `save_angle_for` | ไม่มี job; มุมต้องสด ≤3s + valid + ไม่ทับช่องอื่น |
+| `servo_test` (gate เท่านั้น, 0–180) | `PAUSED_OPERATOR` + ไม่มี job; fire-and-forget, ACK ≠ มุมจริง |
+| `stop` | ทุกสถานะ: พักรับงาน + ส่ง DRIVE 0 เสมอ (D028) |
+| `jog` (direction −1/0/1, slow) / `goto` (HOME/A/B/HOLD) | `PAUSED_OPERATOR` + ไม่มี job (D028); jog ต้องส่งซ้ำ ~150 ms ไม่งั้น ESP32 หยุดเอง |
+| settings: max weight/height, `min_light_lux` (เตือนแสงน้อย), `save_angle_for`, `drive_sign` (±1), `rehome` | ไม่มี job; ตำแหน่ง (`position_deg`) ต้องสด ≤3s + valid + ไม่ทับช่องอื่น |
 
 ### Backend
 
@@ -357,6 +376,7 @@ BH1750 + AS5600 ขนานบนบัสเดียว: **pin1 = 3.3V, pin6 
 - Camera: preview บน Dashboard = เฟรมเต็มย่อ ÷`CAMERA_PREVIEW_SCALE` (3 → 640×360, JPEG q70, cache 0.15 s, เลือก 1/2/5 fps บนเว็บ); OCR ใช้ `full_jpeg()` 1920×1080 ใหม่ทุกครั้ง (`/api/camera/capture`, `snapshot.jpg?full=1`)
 - Vision: `POST /api/camera/capture` {job_id, vision_attempt} ใช้ได้เฉพาะ job ที่ WAIT_VISION ตรงกัน ถ่ายภาพใหม่ (ไม่ใช้ cache) เก็บ `backend/data/images/` และ header `X-Image-Path`; `GET /api/camera/job/<job_id>/<n>.jpg`; `/api/settings` รับ `mode` bench/ai (พักและไม่มี job); worker `ai/run_worker.py` ส่ง PIPELINE_ERROR เมื่อถ่าย/OCR ไม่ได้ (→ FAULT), Gemini ล่ม → SERVICE_ERROR (→ PAUSED_AI); ชื่อ/ห้องผู้รับไม่เก็บใน job (VISION_PUBLIC_FIELDS)
 - Camera: `GET /api/camera/snapshot.jpg` (JPEG, 503+เหตุผลเมื่อไม่มีกล้อง), `GET /api/camera/status`; `CAMERA_ENABLED` ใน `backend/.env`; Pi ต้องมี `python3-picamera2` และ `.venv` เห็น system site-packages; ห้ามรันโปรแกรมอื่นจับกล้องพร้อม backend
+- `/api/jobs?q=&page=1&page_size=20` (page_size 1–100) คืน `{items,total,page,page_size,pages}` เรียงใหม่สุดก่อน; JobsPanel แบ่งหน้าละ 10
 - Routes: `/api/status`, `/api/control`, `/api/settings`, `/api/jobs`, `/api/history`, `GET /api/ai/pending`, `POST /api/ai/result` (RESOLVED/HOLD/RETRY_CAPTURE/SERVICE_ERROR/PIPELINE_ERROR ตาม `docs/ai/AI_INTERFACE_TH.md`)
 - โมดูล `ai/` ของทีม AI ใช้ต่อ ไม่สร้าง pipeline ซ้ำ; AI ไม่สั่ง GPIO/MQTT มอเตอร์ตรง
 
@@ -477,6 +497,11 @@ BH1750 + AS5600 ขนานบนบัสเดียว: **pin1 = 3.3V, pin6 
 | D023 | 24 พ.ย. | (superseded by D024) ผู้ใช้ขอย้าย I2C ของ VL53L0X จาก GPIO8/9 ไป **GPIO12 (SDA) / GPIO13 (SCL)** หลัง ToF init fail เมื่อเปิด Adapter; ขาว่างจาก D011 ไม่ใช่ strapping; ผลทดสอบชี้ว่าสาเหตุน่าจะเป็นไฟ/GND ฝั่ง Adapter การย้ายขาอาจไม่แก้ | confirmed by user |
 | D024 | 24 พ.ย. | ผู้ใช้เลือก**เปลี่ยน VL53L0X เป็น HY-SRF05** และให้แก้ทุกอย่างที่เกี่ยวข้อง หลัง ToF init fail เมื่อเปิด Adapter; TRIG GPIO12, ECHO GPIO13 ผ่าน 10k/15k (ECHO 5V), VCC Adapter 5V; MQTT `sorter/height` คงฟิลด์เดิม; แทน D023 | confirmed by user |
 | D025 | 25 พ.ย. | ผู้ใช้เลือก **PaddleOCR** เป็นตัว OCR (เทียบ Tesseract/RapidOCR/EasyOCR/Gemini vision/Cloud Vision แล้ว) ใช้ OpenCV preprocess + PaddleOCR `lang=th` → ข้อความ → `process_ocr_text()` เดิม; Gemini ยังรับเฉพาะข้อความ ไม่อ่านภาพเอง (คงขั้น OCR แยกตาม Metric 7.1) | confirmed by user; ยังไม่ติดตั้ง/วัดผลบน Pi |
+| D027 | 26 พ.ย. | ผู้ใช้เลือก**แยกสถานีชั่งน้ำหนัก**เป็นฐานต่างหาก ชั่งเสร็จคนยกไปวางบนสายพานเอง; E18 อยู่ที่จุดวางบนสายพาน (ย้ายออกมาเฉพาะที่ชั่ง); ทำทีละกล่อง; AS5600 จำมุม 4 ระดับ HOME/A/B/HOLD; คง AS5600 (ไม่เปลี่ยนเป็น MPU6050) | confirmed by user; source แก้แล้ว ยังไม่ทดสอบบนอุปกรณ์ |
+| D028 | 27 พ.ย. | ผู้ใช้เปลี่ยนมอเตอร์สายพานเป็น **MG996R 360° (continuous)** เพราะ 180° พาสายพานได้สั้น; เลือกหยุดด้วย **AS5600 ปิดลูป** (backend), เพลาแม่เหล็กหมุน **เกิน 1 รอบ** (นับรอบสะสมที่ gateway), ปุ่มเว็บแบบ **กดค้าง=หมุน ปล่อย=หยุด** + ปุ่มจำตำแหน่ง; flow D027 เหมือนเดิม | confirmed by user; source แก้แล้ว ยังไม่ทดสอบบนอุปกรณ์ |
+| D029 | 28 พ.ย. | ผู้ใช้เปลี่ยน flow ให้**วัดความสูง แสง และถ่าย OCR ตอนกล่องอยู่บนที่ชั่ง**: E18 คงที่สายพาน; ยกไปสายพาน**หลังได้ช่อง**; แสงน้อย**เตือนอย่างเดียว**; บันทึกความสูง/แสง**ตอนเริ่ม job** | confirmed by user; source แก้แล้ว ยังไม่ทดสอบบนอุปกรณ์ |
+| D030 | 28 พ.ย. | ผู้ใช้ขอย้ายขาไม่ให้สายเบียดกัน: SRF05 TRIG **GPIO21** (ตอนแรก 10 แล้วผู้ใช้เปลี่ยน) / ECHO **GPIO18** (ผ่าน 10k/15k), ปุ่มพักย้ายไป **GPIO12**; GPIO13 ว่าง; แทนขาใน D024 | superseded by D031 |
+| D031 | 28 พ.ย. | ผู้ใช้รายงานว่าขา 21/18 ค่าไม่ตรง ติด ๆ ดับ ขอกลับไปใช้ 12/13: SRF05 TRIG 12 / ECHO 13, ปุ่มพัก 10 ตาม D024; แทน D030 | confirmed by user; ยังไม่ upload |
 | D026 | 25 พ.ย. | ผู้ใช้เลือก**รัน OCR/AI บนคอม** หลัง paddlepaddle segfault บน Pi 5: vision worker (`ai/run_worker.py --backend http://<pi>:5000`) และ service หน้าทดสอบ (`ai/run_test_server.py`, :5100; Next rewrite `/api/ai/test` → `AI_SERVICE_URL`) รันบนคอม; Pi ยังถือกล้อง/controller/MQTT/DB; ภาพส่งผ่าน HTTP ใน LAN | confirmed by user; คอมต้องเปิดตลอดระหว่างโหมด AI |
 
 เปลี่ยนคำตัดสินให้เพิ่มแถวใหม่ระบุว่าแทน ID ใด ไม่ลบแถวเดิม

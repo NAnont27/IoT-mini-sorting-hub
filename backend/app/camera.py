@@ -44,10 +44,23 @@ class Camera:
             camera = Picamera2()
             camera.configure(camera.create_still_configuration(main={"size": self.size}))
             camera.start()
+            self._set_focus(camera)
             time.sleep(1.0)  # let autofocus/auto-exposure settle once
         except Exception as exc:
             raise CameraUnavailable("camera start failed: " + type(exc).__name__ + ": " + str(exc)) from exc
         self._camera = camera
+
+    @staticmethod
+    def _set_focus(camera):
+        """Camera Module 3 starts in manual focus (lens parked) -> close labels are blurry.
+        CAMERA_LENS_POSITION = dioptres (1 / distance in metres, e.g. 0.25 m -> 4.0) locks focus
+        for a fixed camera-to-belt distance; unset -> continuous autofocus."""
+        from libcamera import controls
+        lens = os.getenv("CAMERA_LENS_POSITION", "").strip()
+        if lens:
+            camera.set_controls({"AfMode": controls.AfModeEnum.Manual, "LensPosition": float(lens)})
+        else:
+            camera.set_controls({"AfMode": controls.AfModeEnum.Continuous})
 
     def _ensure_started_locked(self):
         if self._camera is None:

@@ -22,10 +22,18 @@ const char *IR_NAMES[IR_COUNT] = { "tray" };
 // E18 v2 interface per channel: +5V--1k--OUT--10k--GPIO--15k--GND.
 // External resistors set both logic levels; do not enable internal pull-ups.
 constexpr int LED_GREEN = 15, LED_YELLOW = 16, LED_RED = 17;
-// Nominal bench positions, NOT calibrated physical chute angles.
+// Pusher (MG90S) command angles.
 // MG90S on 1000-2000 us: write(0..180) ~ 90 deg physical, so 180 -> 0 swings the gate ~90 deg.
 constexpr int GATE_CLOSED = 180, GATE_OPEN = 0;
-constexpr int CHUTE_ANGLES[] = { 60, 90, 120 };
+// D028: the conveyor servo is now an MG996R 360-degree (continuous rotation) servo.
+// Pulse width sets SPEED, not angle: DRIVE_STOP_US = stop, +/-DRIVE_SPAN_US = full speed.
+// Position comes only from the AS5600 on the Pi (multi-turn position_deg); the backend
+// closes the loop by streaming DRIVE commands. Stop = keep sending the neutral pulse
+// (detach() left the pin driven on ESP32Servo and the servo kept spinning). If the belt creeps
+// at stop, trim the neutral with Serial "N <us>" (saved in NVS), e.g. N 1490.
+int driveStopUs = 1500;
+constexpr int DRIVE_SPAN_US = 500;
+constexpr uint32_t DRIVE_MAX_TTL_MS = 500;
 constexpr float STABILITY_G = 5.0f;
 constexpr int WINDOW = 10;
 
@@ -34,6 +42,23 @@ PubSubClient mqtt(network);
 Preferences prefs;
 HX711 scale;
 Servo gateServo, chuteServo;
+int driveSpeed = 0;          // -100..100, 0 = stopped (servo detached: no creep)
+uint32_t driveUntil = 0;     // auto-stop deadline: a lost backend/MQTT can never leave it running
+
+void driveChute(int speed, uint32_t ttlMs = 0) {
+  speed = constrain(speed, -100, 100);
+  if (!chuteServo.attached()) chuteServo.attach(CHUTE_PIN, 1000, 2000);
+  if (speed == 0) {
+    chuteServo.writeMicroseconds(driveStopUs);
+    driveSpeed = 0;
+    driveUntil = 0;
+    return;
+  }
+  chuteServo.writeMicroseconds(driveStopUs + speed * DRIVE_SPAN_US / 100);
+  driveSpeed = speed;
+  driveUntil = millis() + min(ttlMs, DRIVE_MAX_TTL_MS);
+  if (driveUntil == 0) driveUntil = 1;
+}
 // Gate moves gradually at about half the MG90S native speed: 6 command-degrees every 10 ms
 // (180 -> 0 in ~0.3 s). Non-blocking: moveGate() sets the target, updateGate() steps in loop().
 constexpr int GATE_STEP_DEG = 6;
@@ -133,6 +158,7 @@ void latchFault() {
   nodeFault = true;
   // Never move a chute carrying a released parcel. Before release keep gate closed.
   if (!released) moveGate(GATE_CLOSED);
+  driveChute(0);
 }
 
 void onCommand(char *, byte *payload, unsigned int length) {
@@ -166,6 +192,15 @@ void onCommand(char *, byte *payload, unsigned int length) {
     ack(id, "ACCEPTED");
     return;
   }
+  if (action == "DRIVE") {
+    // D028 fire-and-forget speed command (no ACK: streamed ~10x/s by the backend loop).
+    // Never while the pusher is out, never on a faulted node, never without a fresh lease.
+    const int speed = doc["speed"] | 0;
+    const uint32_t ttl = doc["ttl_ms"] | 0UL;
+    if (speed == 0 || released || nodeFault || elapsed(millis(), lastLease, 3000)) driveChute(0);
+    else driveChute(speed, ttl);
+    return;
+  }
   if (action == "FAULT") {
     latchFault();
     ack(id, "DONE");
@@ -181,6 +216,7 @@ void onCommand(char *, byte *payload, unsigned int length) {
       return;
     }
     moveGate(GATE_CLOSED);
+    driveChute(0);  // D028: the backend drives back to HOME with AS5600
     activeJob = "";
     targetBin = "";
     released = false;
@@ -198,12 +234,12 @@ void onCommand(char *, byte *payload, unsigned int length) {
     // Bench-only manual move from the web. Refused during any job or after release.
     const String servo = doc["servo"] | "";
     const int angle = doc["angle"] | -1;
-    if (activeJob.length() || released || angle < 0 || angle > 180
-        || (servo != "gate" && servo != "chute")) {
+    // D028: the conveyor is jogged with DRIVE; SERVO_TEST is for the pusher only.
+    if (activeJob.length() || released || angle < 0 || angle > 180 || servo != "gate") {
       ack(id, "REJECTED", "SERVO_TEST_NOT_ALLOWED");
       return;
     }
-    if (servo == "gate") moveGate(angle); else chuteServo.write(angle);
+    moveGate(angle);
     Serial.printf("SERVO_TEST %s=%d\n", servo.c_str(), angle);
     ack(id, "DONE");
     return;
@@ -218,8 +254,7 @@ void onCommand(char *, byte *payload, unsigned int length) {
     activeJob = job;
     targetBin = bin;
     moveGate(GATE_CLOSED);
-    chuteServo.write(CHUTE_ANGLES[index]);
-    // DONE = command applied, NOT proof of measured angle or bin arrival.
+    // D028: no motion here; the backend then drives the belt with DRIVE until AS5600 agrees.
     ack(id, "DONE");
     return;
   }
@@ -247,6 +282,7 @@ void onCommand(char *, byte *payload, unsigned int length) {
       return;
     }
     moveGate(GATE_CLOSED);
+    driveChute(0);  // D028: the backend drives back to HOME with AS5600
     activeJob = "";
     targetBin = "";
     released = false;
@@ -388,6 +424,7 @@ void telemetry() {
   envelope(doc);
   doc["node_fault"] = nodeFault;
   doc["released"] = released;
+  doc["drive_speed"] = driveSpeed;
   doc["target_bin"] = targetBin;
   doc["display_state"] = displayState;
   publishJson("sorter/actuator", doc);
@@ -396,6 +433,8 @@ void telemetry() {
 void printHelp() {
   Serial.println("HUB NODE BENCH READY | Serial 115200, line ending = Newline");
   Serial.println("  S          = show all Node sensor values (read-only, works during a job)");
+  Serial.println("  X          = STOP conveyor now (any time)");
+  Serial.println("  N <us>     = set 360-servo stop pulse 1400-1600 if belt creeps, e.g. N 1490");
   Serial.println("  T          = HX711 tare: tray EMPTY, then send T");
   Serial.println("  C <grams>  = HX711 calibrate with a WEIGHED reference, e.g. C 100");
   Serial.println("  H          = SRF05 save empty-tray distance: tray EMPTY, then send H");
@@ -438,6 +477,12 @@ void serialCommands() {
       continue;
     }
     serialLine.trim();
+    if (serialLine == "X") {  // D028 emergency stop of the conveyor, allowed any time
+      driveChute(0);
+      Serial.println("DRIVE_STOPPED");
+      serialLine = "";
+      continue;
+    }
     if (activeJob.length() && serialLine != "S") {
       Serial.println("Calibration blocked: active job");
       serialLine = "";
@@ -462,6 +507,14 @@ void serialCommands() {
       emptyDistance = distanceMm;
       prefs.putFloat("empty", emptyDistance);
       Serial.printf("EMPTY_DISTANCE_SAVED mm=%.1f\n", emptyDistance);
+    } else if (serialLine.startsWith("N ")) {
+      const int us = serialLine.substring(2).toInt();
+      if (us >= 1400 && us <= 1600) {
+        driveStopUs = us;
+        prefs.putInt("stopus", us);
+        driveChute(0);
+        Serial.printf("DRIVE_NEUTRAL_SAVED us=%d\n", us);
+      } else Serial.println("Neutral must be 1400-1600 us");
     } else if (serialLine == "S") {
       printStatus();
     } else if (serialLine == "R") {
@@ -514,6 +567,7 @@ void setup() {
   scaleFactor = prefs.getFloat("factor", 0);
   hasTare = prefs.getBool("tared", false);
   emptyDistance = prefs.getFloat("empty", 0);
+  driveStopUs = prefs.getInt("stopus", 1500);
   scale.begin(HX_DT, HX_SCK);
   pinMode(US_TRIG, OUTPUT);
   digitalWrite(US_TRIG, LOW);
@@ -529,13 +583,11 @@ void setup() {
   gateServo.setPeriodHertz(50);
   chuteServo.setPeriodHertz(50);
   gateServo.attach(GATE_PIN, 1000, 2000);
-  // MG996R: 1000-2000 us gave only ~90 deg (05c test). 600-2400 us ~ 180 deg.
-  // write(0..180) now maps to this wider range; CHUTE_ANGLES are command values, not calibrated.
-  chuteServo.attach(CHUTE_PIN, 600, 2400);
+  // D028: conveyor servo attached at once and held at the neutral (stop) pulse.
+  driveChute(0);
   gatePos = gateTarget = GATE_CLOSED;
   gateServo.write(GATE_CLOSED);  // boot: go straight to closed
-  chuteServo.write(90);
-  if (!gateServo.attached() || !chuteServo.attached()) nodeFault = true;
+  if (!gateServo.attached()) nodeFault = true;
   mqtt.setServer(MQTT_HOST, MQTT_PORT);
   mqtt.setCallback(onCommand);
   mqtt.setBufferSize(8192);
@@ -552,6 +604,7 @@ void loop() {
   mqtt.loop();
   if (activeJob.length() && (!mqtt.connected() || elapsed(millis(), lastLease, 4000))) latchFault();
   updateGate();
+  if (driveUntil && int32_t(millis() - driveUntil) >= 0) driveChute(0);
   sampleSensors();
   serialCommands();
   if (gateDoneAt && int32_t(millis() - gateDoneAt) >= 0) {

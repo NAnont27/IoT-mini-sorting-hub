@@ -8,7 +8,7 @@
 
 Libraries: HX711 (bogde), Adafruit VL53L0X, ESP32Servo, PubSubClient และ ArduinoJson **7**; Preferences มาจาก ESP32 core
 
-ผังขาและไฟคงเดิม: IR GPIO11–14 ใช้ INPUT ผ่าน R v2; ปุ่ม GPIO10 ใช้ INPUT_PULLUP; Servo GPIO6/7 แยกกันและใช้ไฟภายนอก
+ผังขาและไฟคงเดิม: IR GPIO11–14 ใช้ INPUT ผ่าน R v2; ปุ่ม GPIO10 ใช้ INPUT_PULLUP; SRF05 TRIG12 / ECHO13; Servo GPIO6/7 แยกกันและใช้ไฟภายนอก
 
 ดู [คู่มือต่อสาย/สอบเทียบ](../docs/setup/BENCH_SETUP_TH.md) และ [ผังล่าสุด](../docs/hardware/wiring_v2/README_TH.md)
 

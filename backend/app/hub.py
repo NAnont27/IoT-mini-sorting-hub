@@ -16,7 +16,7 @@ from flask import Flask, Response, jsonify, request
 
 from .ai_test import AiTester, AiTestUnavailable
 from .camera import Camera, CameraUnavailable
-from .controller import BINS, Controller
+from .controller import ANGLE_POINTS, Controller
 from .store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -120,13 +120,14 @@ def build_app():
             raise ValueError("action is required")
         with lock:
             controller.operator(data.get("action"), target_bin=data.get("target_bin"),
-                                servo=data.get("servo"), angle=data.get("angle"))
+                                servo=data.get("servo"), angle=data.get("angle"),
+                                direction=data.get("direction"), slow=data.get("slow"))
             return jsonify(controller.snapshot())
 
     @app.post("/api/settings")
     def settings():
         data = _json_object()
-        allowed = {"max_weight_g", "max_height_mm", "save_angle_for", "mode"}
+        allowed = {"max_weight_g", "max_height_mm", "min_light_lux", "save_angle_for", "mode", "drive_sign", "rehome"}
         unknown = sorted(set(data) - allowed)
         if unknown:
             raise ValueError("Unknown settings: " + ", ".join(unknown))
@@ -136,7 +137,7 @@ def build_app():
             if not controller.paused or controller.job:
                 raise ValueError("Pause and finish/clear the active job before changing settings")
             updated = copy.deepcopy(controller.config)
-            for name in ("max_weight_g", "max_height_mm"):
+            for name in ("max_weight_g", "max_height_mm", "min_light_lux"):
                 if name in data:
                     value = float(data[name])
                     if not math.isfinite(value) or value <= 0:
@@ -148,16 +149,33 @@ def build_app():
                 updated["mode"] = data["mode"]
             if updated["max_weight_g"] is not None and updated["max_weight_g"] <= updated["min_weight_g"]:
                 raise ValueError("max_weight_g must exceed min_weight_g")
+            if "drive_sign" in data:
+                if data["drive_sign"] not in (1, -1):
+                    raise ValueError("drive_sign must be 1 or -1")
+                updated["drive_sign"] = data["drive_sign"]
+            gateway = controller.data("sorter/gateway")
+            position = gateway.get("position_deg")
+            position_ok = (controller.fresh("sorter/gateway", 3) and gateway.get("angle_valid")
+                           and isinstance(position, (int, float)))
+            if data.get("rehome"):
+                # D028: gateway lost its turn count; the belt was jogged back to HOME by eye.
+                # Shift every saved point so HOME = current position (spacing is kept).
+                home = updated["target_angles_deg"].get("HOME")
+                if not position_ok or home is None:
+                    raise ValueError("Need a fresh multi-turn position and a saved HOME")
+                shift = float(position) - home
+                updated["target_angles_deg"] = {k: (v + shift if v is not None else None)
+                                                for k, v in updated["target_angles_deg"].items()}
+                updated["rehomed_gateway_session"] = gateway.get("session_id")
             if "save_angle_for" in data:
                 name = data["save_angle_for"]
-                gateway = controller.data("sorter/gateway")
-                if name not in BINS or not controller.fresh("sorter/gateway", 3) or not gateway.get("angle_valid"):
-                    raise ValueError("Need a fresh valid magnet angle and A/B/HOLD")
-                angle = float(gateway["angle_deg"])
+                if name not in ANGLE_POINTS or not position_ok:
+                    raise ValueError("Need a fresh valid multi-turn AS5600 position and A/B/HOLD/HOME")
+                angle = float(position)
                 if any(value is not None and other != name and
-                       abs((angle - value + 180) % 360 - 180) <= 2 * updated["angle_tolerance_deg"]
+                       abs(angle - value) <= 2 * updated["angle_tolerance_deg"]
                        for other, value in updated["target_angles_deg"].items()):
-                    raise ValueError("Target angle windows must not overlap")
+                    raise ValueError("Target positions must not overlap")
                 updated["target_angles_deg"][name] = angle
             temporary = config_path.with_suffix(".json.tmp")
             temporary.write_text(json.dumps(updated, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -170,7 +188,14 @@ def build_app():
         query = request.args.get("q", "").strip()
         if len(query) > 120:
             raise ValueError("Search query is too long")
-        return jsonify(store.jobs(query))
+        try:
+            page = int(request.args.get("page", "1"))
+            page_size = int(request.args.get("page_size", "20"))
+        except ValueError:
+            raise ValueError("page and page_size must be integers") from None
+        if page < 1 or not 1 <= page_size <= 100:
+            raise ValueError("page must be >= 1 and page_size 1-100")
+        return jsonify(store.jobs(query, page, page_size))
 
     @app.get("/api/history")
     def history():

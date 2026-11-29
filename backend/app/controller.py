@@ -1,4 +1,14 @@
-"""Single-owner state machine. It never treats a command ACK as a parcel arrival."""
+"""Single-owner state machine. It never treats a command ACK as a parcel arrival.
+
+D027 flow: weigh at a separate scale station -> operator lifts the parcel onto the conveyor
+(E18 + SRF05 + camera at the conveyor pickup) -> decide A/B/HOLD -> conveyor (MG996R) to the
+bin angle verified by AS5600 -> pusher (MG90S) diverts -> E18 clear -> conveyor returns HOME.
+
+D028: the conveyor servo is a 360-degree (continuous) MG996R. It has no position of its own:
+this controller closes the loop by streaming DRIVE speed commands (each with a short TTL the
+ESP32 enforces) until the gateway's multi-turn AS5600 `position_deg` sits on the saved point.
+Saved points (`target_angles_deg`) are therefore cumulative degrees, may exceed 360 or be < 0.
+"""
 import copy
 import os
 import time
@@ -7,12 +17,18 @@ import uuid
 from .store import utc_now
 
 BINS = ("A", "B", "HOLD")
-TRAY_IR = "tray"  # D011: one E18 on GPIO11 detects the parcel when it is placed.
+ANGLE_POINTS = BINS + ("HOME",)  # D027: HOME = conveyor pickup position (fourth saved angle)
+TRAY_IR = "tray"  # D027: the single E18 (GPIO11) now watches the conveyor pickup, not the scale.
 TERMINAL = {"FAULT", "PAUSED_AI", "RESETTING"}
 
 
 def circular_error(a, b):
     return abs((a - b + 180) % 360 - 180)
+
+
+DRIVE_DEFAULTS = {"drive_fast_speed": 60, "drive_slow_speed": 25, "drive_slow_zone_deg": 90,
+                  "drive_sign": 1, "drive_ttl_ms": 400, "drive_resend_s": 0.15,
+                  "drive_wrong_way_deg": 45}
 
 
 # Fields of an AI result that may leave the controller (MQTT sorter/vision and jobs table).
@@ -39,6 +55,10 @@ class Controller:
         self.events_seen = set()
         self.position_done = False
         self.resume_state = None
+        self.drive = {"speed": 0, "sent": -1e9, "best": None, "point": None}
+        self.manual_goto = None
+        self.drive_error = None
+        self.last_gateway_metric = -1e9
         # Restarting a controller never silently continues a previously open gate/job.
         for row in store.unfinished():
             import json
@@ -107,15 +127,21 @@ class Controller:
             errors.append("BH1750 unavailable")
         if c["max_weight_g"] is None or c["max_height_mm"] is None:
             errors.append("Set bench weight/height limits first")
-        if (not self.job or self.job["state"] not in {"RELEASE", "VERIFY_EXIT", "WAIT_CLEAR", "CLOSING"}):
+        if not self.job:
+            # Limits describe the next parcel; mid-job weight/height were already checked once.
             if (weight.get("valid") and c["max_weight_g"] is not None
                     and weight.get("weight_g", 0) > c["max_weight_g"]):
                 errors.append("Weight exceeds bench limit")
             if (height.get("valid") and c["max_height_mm"] is not None
                     and height.get("height_mm", 0) > c["max_height_mm"]):
                 errors.append("Height exceeds bench limit")
-        if any(c["target_angles_deg"].get(b) is None for b in BINS):
-            errors.append("Save measured angle for A/B/HOLD first")
+        if gateway.get("angle_valid") and not isinstance(gateway.get("position_deg"), (int, float)):
+            errors.append("Gateway has no multi-turn position_deg; update gateway_sensors.py (D028)")
+        if (gateway.get("position_restored") is False
+                and c.get("rehomed_gateway_session") != gateway.get("session_id")):
+            errors.append("AS5600 turn count lost (gateway restarted); jog to HOME then press Re-home")
+        if any(c["target_angles_deg"].get(b) is None for b in ANGLE_POINTS):
+            errors.append("Save measured angle for A/B/HOLD/HOME first")
         # TEMPORARY front/back connection test only. Set BENCH_SKIP_SENSOR_CHECKS=1
         # in backend/.env to ignore sensor/calibration readiness; MQTT must still be up.
         # Remove/unset before any real BENCH run: servos can move without valid feedback.
@@ -124,7 +150,7 @@ class Controller:
         return errors
 
     def _tray_ir(self):
-        """Single E18 at the tray (D011): True=parcel seen, False=clear, None=stale/missing."""
+        """E18 at the conveyor pickup (D027): True=parcel seen, False=clear, None=stale/missing."""
         if not self.fresh("sorter/passage", self.config["node_stale_s"]):
             return None
         value = self.data("sorter/passage").get("active", {}).get(TRAY_IR)
@@ -134,10 +160,11 @@ class Controller:
         return self._tray_ir() is True
 
     def route_clear(self):
-        # D011: only the tray IR exists; destination bins are not sensed.
+        # Only the pickup IR exists; destination bins are not sensed.
         return self._tray_ir() is False
 
     def empty(self):
+        """Scale station is empty (separate base from the conveyor, D027)."""
         weight = self.data("sorter/weight")
         return (self.fresh("sorter/weight", self.config["node_stale_s"])
                 and weight.get("valid") and abs(weight["weight_g"]) < self.config["min_weight_g"])
@@ -174,6 +201,12 @@ class Controller:
             if payload.get(valid) and isinstance(payload.get(name), (int, float)):
                 self.store.metric(name, payload[name])
         if topic == "sorter/gateway":
+            # Gateway now publishes at 20 Hz for the drive loop; store history at 2 Hz.
+            if self.clock() - self.last_gateway_metric < 0.5:
+                return
+            self.last_gateway_metric = self.clock()
+            if payload.get("angle_valid") and isinstance(payload.get("position_deg"), (int, float)):
+                self.store.metric("position_deg", payload["position_deg"])
             for name, valid in (("angle_deg", "angle_valid"), ("light_lux", "light_valid")):
                 if payload.get(valid):
                     self.store.metric(name, payload[name])
@@ -204,12 +237,9 @@ class Controller:
             # Passage events may already have arrived; flags are never reset here.
             self.state("VERIFY_EXIT")
         elif action == "COMPLETE":
-            target = self.job["target_bin"]
-            self.job.update(result="HOLD_DELIVERED" if target == "HOLD" else "SORTED_" + target,
-                            reason="BENCH_PASSAGE_SIMULATED" if self.config["mode"] == "bench"
-                            else "AI_WITH_PASSAGE_SIMULATED")
-            self.state("COMPLETE")
-            self.job = None
+            # Pusher back + conveyor to HOME applied; the job ends when AS5600 confirms HOME.
+            self.angle_since = None
+            self.state("RETURN")
         elif action == "RESET":
             self.job.update(result=self.job.get("result") or "ABORTED", reason="OPERATOR_CLEARED")
             self.state("CLOSED_AFTER_FAULT")
@@ -224,7 +254,7 @@ class Controller:
         if len(self.events_seen) > 4096:
             # Events are also filtered by job_id; retained duplicates remain harmless.
             self.events_seen = {key}
-        if (not self.job or self.job["state"] not in {"RELEASE", "VERIFY_EXIT", "WAIT_CLEAR"}
+        if (not self.job or self.job["state"] not in {"RELEASE", "VERIFY_EXIT"}
                 or event.get("job_id") != self.job["job_id"]
                 or not event.get("after_release")):
             return
@@ -237,6 +267,7 @@ class Controller:
         if not self.job or self.job["state"] == "FAULT":
             return
         self.pending = None
+        self.stop_drive()
         self.job.update(reason=reason, result=result)
         self.state("FAULT")
         self.paused = True
@@ -248,6 +279,8 @@ class Controller:
     def operator(self, action, **values):
         if action == "pause":
             self.paused = True
+            self.manual_goto = None
+            self.stop_drive()
         elif action == "resume":
             if self.job and self.job["state"] in TERMINAL:
                 raise ValueError("Resolve AI/fault first")
@@ -266,7 +299,7 @@ class Controller:
             if not self.job or self.job["state"] not in {"FAULT", "PAUSED_AI"}:
                 raise ValueError("No fault/AI pause to clear")
             if not self.route_clear() or not self.empty():
-                raise ValueError("Remove parcel; tray IR and weighing tray must be clear")
+                raise ValueError("Remove parcels; conveyor IR and scale must be clear")
             self.pending = None
             self.state("RESETTING")
             try:
@@ -274,13 +307,41 @@ class Controller:
             except ValueError:
                 self.state("FAULT")
                 raise
+        elif action == "stop":
+            # D028 web STOP: always allowed. Pauses intake, cancels go-to, and sends a stop
+            # even if the controller believes the belt is already still (it may be wrong).
+            self.paused = True
+            self.manual_goto = None
+            self.drive["speed"] = 1  # force stop_drive() to publish
+            self.stop_drive()
+        elif action == "jog":
+            # D028 hold-to-run: the web resends every ~150 ms; the ESP32 stops on its own
+            # when the TTL runs out (button released, tab closed, network lost).
+            if self.job or not self.paused:
+                raise ValueError("Jog needs PAUSED_OPERATOR and no active job")
+            direction = values.get("direction")
+            if direction not in (-1, 0, 1):
+                raise ValueError("direction must be -1, 0 or 1")
+            self.manual_goto = None
+            speed = direction * int(self._drive_cfg("drive_slow_speed" if values.get("slow") else "drive_fast_speed"))
+            self._send("DRIVE", speed=speed, ttl_ms=int(self._drive_cfg("drive_ttl_ms")))
+            self.drive["speed"] = speed
+        elif action == "goto":
+            if self.job or not self.paused:
+                raise ValueError("Go-to needs PAUSED_OPERATOR and no active job")
+            point = values.get("target_bin")
+            if point not in ANGLE_POINTS or self.config["target_angles_deg"].get(point) is None:
+                raise ValueError("Save that position first")
+            self.manual_goto = point
+            self.drive_error = None
+            self._reset_drive(point)
         elif action == "servo_test":
             # Manual bench test only: never while a job exists or the machine accepts parcels.
             if self.job or not self.paused:
                 raise ValueError("Servo test needs PAUSED_OPERATOR and no active job")
             servo, angle = values.get("servo"), values.get("angle")
-            if servo not in {"gate", "chute"}:
-                raise ValueError("servo must be gate or chute")
+            if servo != "gate":
+                raise ValueError("servo_test is for the pusher (gate) only; jog the conveyor")
             if isinstance(angle, bool) or not isinstance(angle, int) or not 0 <= angle <= 180:
                 raise ValueError("angle must be an integer 0-180")
             # Fire-and-forget: ACK only means the command was applied, not a verified angle.
@@ -296,11 +357,9 @@ class Controller:
             raise ValueError("Unknown action")
 
     def choose(self, target, reason):
+        # D029: decided at the scale; the belt starts once the parcel is lifted onto it.
         self.job.update(target_bin=target, reason=reason)
-        self.position_done = False
-        self.angle_since = None
-        self.state("POSITION")
-        self.command("POSITION", target_bin=target)
+        self.state("WAIT_TRANSFER")
 
     def vision(self, result):
         if (self.config["mode"] != "ai" or not self.job or self.job["state"] != "WAIT_VISION"
@@ -349,18 +408,28 @@ class Controller:
                 self.fail("COMMAND_TIMEOUT")
         errors = self.checks()
         if not self.job:
+            if self.manual_goto:
+                self._manual_goto_tick(now, errors)
             if self.paused or errors or self._tray_ir() is None:
                 return
             w, h = self.data("sorter/weight"), self.data("sorter/height")
-            # D011: a job starts only when the tray IR sees the parcel AND weight is stable.
-            if (not self.tray_present() or w.get("weight_g", 0) < self.config["min_weight_g"]
+            # D027: a job starts from a stable weight on the scale while the conveyor is clear.
+            if (not self.route_clear() or w.get("weight_g", 0) < self.config["min_weight_g"]
                     or not w.get("stable")):
                 return
-            if w["weight_g"] > self.config["max_weight_g"] or h["height_mm"] > self.config["max_height_mm"]:
-                return  # Visible blocked reason in snapshot; never release oversized load.
+            if w["weight_g"] > self.config["max_weight_g"] or not h.get("valid"):
+                return  # Visible blocked reason in snapshot; overweight parcels never start.
+            # D029: height (SRF05), light (BH1750) and camera are at the scale station, so all
+            # three are recorded here once, and the decision is made while the parcel is weighed.
+            # A too-tall parcel never starts: checks() lists "Height exceeds bench limit".
+            light = self.data("sorter/gateway").get("light_lux")
+            min_lux = self.config.get("min_light_lux")
             self.job = {"job_id": "JOB-" + uuid.uuid4().hex[:12], "created": utc_now(),
                         "mode": self.config["mode"], "passage_simulated": True,
                         "weight_g": w["weight_g"], "height_mm": h["height_mm"],
+                        "light_lux": light,
+                        "light_low": isinstance(light, (int, float)) and min_lux is not None
+                        and light < min_lux,
                         "vision_attempt": 1, "tray_seen": False, "destination_sensed": False,
                         "result": None, "config_snapshot": copy.deepcopy(self.config)}
             self.events_seen.clear()
@@ -373,19 +442,50 @@ class Controller:
             self.fail("READINESS_LOST: " + "; ".join(errors))
             return
         age = now - self.job["stage_started"]
-        if state in {"RELEASE", "VERIFY_EXIT", "WAIT_CLEAR"}:
+        if state in {"RELEASE", "VERIFY_EXIT", "CLOSING"}:
             # After release, operator pause only affects the NEXT parcel.
-            # D011: no bin IR, so "left the tray" (IR clear + weight empty) ends the job.
-            if state == "VERIFY_EXIT" and self.route_clear() and self.empty() and not self.pending:
-                self.state("WAIT_CLEAR")
-            if self.job["state"] == "WAIT_CLEAR" and self.route_clear() and self.empty() and not self.pending:
+            # No bin sensor: pickup IR clear after the push ends delivery (destination_sensed=false).
+            if state == "VERIFY_EXIT" and self.route_clear() and not self.pending:
                 self.state("CLOSING")
                 self.command("COMPLETE")
             elif age > self.config["exit_timeout_s"]:
                 self.fail("PASSAGE_OR_CLEAR_TIMEOUT")
             return
+        if state == "RETURN":
+            if self.drive["point"] != "HOME":
+                self._reset_drive("HOME")
+            if age > self.config["position_timeout_s"]:
+                self.fail("RETURN_ANGLE_TIMEOUT")
+            elif self._drive_to("HOME", now) is None:
+                self.fail("DRIVE_WRONG_DIRECTION")
+            elif self._angle_held("HOME", now):
+                self.stop_drive()
+                target = self.job["target_bin"]
+                self.job.update(result="HOLD_DELIVERED" if target == "HOLD" else "SORTED_" + target,
+                                reason="BENCH_PASSAGE_SIMULATED" if self.config["mode"] == "bench"
+                                else "AI_WITH_PASSAGE_SIMULATED")
+                self.state("COMPLETE")
+                self.job = None
+            return
         if self.paused:
             self.angle_since = None
+            self.stop_drive()
+            return
+        if state in {"WAIT_DECISION", "WAIT_VISION"} and self.empty():
+            # D029: the camera sees the parcel on the scale; lifting it before A/B/HOLD is known
+            # would leave the decision without its parcel.
+            self.fail("PARCEL_REMOVED_BEFORE_DECISION")
+            return
+        if state == "WAIT_TRANSFER":
+            # Decision made: operator lifts the parcel from the scale onto the conveyor pickup.
+            if self.empty() and self.tray_present():
+                self.position_done = False
+                self.angle_since = None
+                self._reset_drive(self.job["target_bin"])
+                self.state("POSITION")
+                self.command("POSITION", target_bin=self.job["target_bin"])
+            elif age > self.config.get("transfer_timeout_s", 60):
+                self.fail("TRANSFER_TIMEOUT")
             return
         if state == "WAIT_VISION" and age > self.config["vision_timeout_s"]:
             self.job["reason"] = "AI_RESULT_TIMEOUT"
@@ -395,19 +495,88 @@ class Controller:
             if age > self.config["position_timeout_s"]:
                 self.fail("ANGLE_TIMEOUT")
                 return
-            measured = self.data("sorter/gateway")["angle_deg"]
-            target = self.config["target_angles_deg"][self.job["target_bin"]]
-            if self.position_done and circular_error(measured, target) <= self.config["angle_tolerance_deg"]:
-                if self.angle_since is None:
-                    self.angle_since = now
-                if now - self.angle_since >= self.config["angle_dwell_s"] and not self.pending:
-                    if not self.tray_present():
-                        self.fail("PARCEL_MISSING_BEFORE_RELEASE")
-                        return
-                    self.state("RELEASE")
-                    self.command("RELEASE", target_bin=self.job["target_bin"], angle_verified=True)
-            else:
+            # The parcel rides the belt away from the pickup IR, so IR clear here is normal (D027).
+            if not self.position_done:
                 self.angle_since = None
+            elif self._drive_to(self.job["target_bin"], now) is None:
+                self.fail("DRIVE_WRONG_DIRECTION")
+            elif self._angle_held(self.job["target_bin"], now) and not self.pending:
+                self.stop_drive()
+                self.state("RELEASE")
+                self.command("RELEASE", target_bin=self.job["target_bin"], angle_verified=True)
+
+    # ---- D028 conveyor drive loop -------------------------------------------------------
+    def _drive_cfg(self, name):
+        return self.config.get(name, DRIVE_DEFAULTS[name])
+
+    def _position(self):
+        return self.data("sorter/gateway").get("position_deg")
+
+    def _reset_drive(self, point):
+        self.drive.update(point=point, best=None)
+        self.angle_since = None
+
+    def stop_drive(self):
+        if self.drive["speed"] != 0:
+            try:
+                self._send("DRIVE", speed=0, ttl_ms=0)
+            except ValueError:
+                pass  # the ESP32 TTL stops it anyway
+        self.drive["speed"] = 0
+        self.drive["sent"] = -1e9
+
+    def _drive_to(self, point, now):
+        """One loop step toward `point`. Returns True when inside tolerance, False while
+        moving, None when the belt runs the wrong way (drive_sign wrong or slipping)."""
+        position = self._position()
+        if not isinstance(position, (int, float)):
+            self.stop_drive()
+            return False
+        error = self.config["target_angles_deg"][point] - position
+        distance = abs(error)
+        best = self.drive["best"]
+        if best is None or distance < best:
+            self.drive["best"] = distance
+        elif distance > best + self._drive_cfg("drive_wrong_way_deg"):
+            self.stop_drive()
+            return None
+        if distance <= self.config["angle_tolerance_deg"]:
+            self.stop_drive()
+            return True
+        level = "drive_fast_speed" if distance > self._drive_cfg("drive_slow_zone_deg") else "drive_slow_speed"
+        speed = int(self._drive_cfg(level)) * (1 if error > 0 else -1) * int(self._drive_cfg("drive_sign"))
+        if speed != self.drive["speed"] or now - self.drive["sent"] >= self._drive_cfg("drive_resend_s"):
+            try:
+                self._send("DRIVE", speed=speed, ttl_ms=int(self._drive_cfg("drive_ttl_ms")))
+                self.drive.update(speed=speed, sent=now)
+            except ValueError:
+                pass
+        return False
+
+    def _manual_goto_tick(self, now, errors):
+        point = self.manual_goto
+        if not self.paused or [e for e in errors if not e.startswith(("Set bench", "Save measured"))]:
+            self.manual_goto = None
+            self.stop_drive()
+            return
+        result = self._drive_to(point, now)
+        if result is None:
+            self.manual_goto = None
+            self.drive_error = "Belt moved away from " + point + ": flip drive direction in Settings"
+        elif result and self._angle_held(point, now):
+            self.manual_goto = None
+            self.stop_drive()
+
+    def _angle_held(self, point, now):
+        """AS5600 multi-turn position within tolerance of the saved point for angle_dwell_s."""
+        measured = self._position()
+        target = self.config["target_angles_deg"][point]
+        if not isinstance(measured, (int, float)) or abs(measured - target) > self.config["angle_tolerance_deg"]:
+            self.angle_since = None
+            return False
+        if self.angle_since is None:
+            self.angle_since = now
+        return now - self.angle_since >= self.config["angle_dwell_s"]
 
     def display_state(self):
         if self.job and self.job["state"] in {"FAULT", "RESETTING"}:
@@ -421,12 +590,14 @@ class Controller:
     def snapshot(self):
         errors = self.checks()
         w, h = self.data("sorter/weight"), self.data("sorter/height")
-        if w.get("valid") and self.config["max_weight_g"] is not None and w["weight_g"] > self.config["max_weight_g"]:
+        if not self.job and w.get("valid") and self.config["max_weight_g"] is not None and w["weight_g"] > self.config["max_weight_g"]:
             errors.append("Weight exceeds bench limit")
-        if h.get("valid") and self.config["max_height_mm"] is not None and h["height_mm"] > self.config["max_height_mm"]:
+        if not self.job and h.get("valid") and self.config["max_height_mm"] is not None and h["height_mm"] > self.config["max_height_mm"]:
             errors.append("Height exceeds bench limit")
         return {"state": self.display_state(), "paused": self.paused,
                 "job": copy.deepcopy(self.job), "readiness_errors": errors,
                 "latest": copy.deepcopy(self.latest), "config": copy.deepcopy(self.config),
                 "influx_status": self.store.influx_status,
-                "pending_command": self.pending["message"] if self.pending else None}
+                "pending_command": self.pending["message"] if self.pending else None,
+                "drive": {"speed": self.drive["speed"], "point": self.drive["point"],
+                          "manual_goto": self.manual_goto, "error": self.drive_error}}

@@ -96,12 +96,20 @@ class Store:
                 json.dumps(job, ensure_ascii=False)))
             self.db.commit()
 
-    def jobs(self, query=""):
+    def jobs(self, query="", page=1, page_size=20):
+        """One page of jobs, newest first, plus the total count of matching rows."""
+        like = (f"%{query}%", f"%{query}%")
         with self.lock:
+            total = self.db.execute(
+                "SELECT COUNT(*) FROM jobs WHERE job_id LIKE ? OR detail LIKE ?", like).fetchone()[0]
+            pages = max(1, -(-total // page_size))
+            page = min(page, pages)
             rows = self.db.execute(
                 "SELECT detail FROM jobs WHERE job_id LIKE ? OR detail LIKE ? "
-                "ORDER BY created DESC LIMIT 100", (f"%{query}%", f"%{query}%")).fetchall()
-        return [json.loads(row[0]) for row in rows]
+                "ORDER BY created DESC LIMIT ? OFFSET ?",
+                (*like, page_size, (page - 1) * page_size)).fetchall()
+        return {"items": [json.loads(row[0]) for row in rows], "total": total,
+                "page": page, "page_size": page_size, "pages": pages}
 
     def unfinished(self):
         with self.lock:

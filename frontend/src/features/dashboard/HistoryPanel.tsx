@@ -7,7 +7,7 @@ import type { History, Metric } from "@/types/hub";
 const metrics: { value: Metric; label: string }[] = [
   { value: "weight_g", label: "น้ำหนัก (g)" },
   { value: "height_mm", label: "ความสูง (mm)" },
-  { value: "angle_deg", label: "มุมราง (°)" },
+  { value: "angle_deg", label: "มุมสายพาน (°)" },
   { value: "light_lux", label: "ความสว่าง (lux)" },
 ];
 
