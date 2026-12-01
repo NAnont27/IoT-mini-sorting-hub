@@ -103,7 +103,7 @@ flowchart LR
 | Next.js บนคอม | BACKEND_URL=http://pi-673305942.local:5000 หรือ IP LAN จริงเมื่อ .local ไม่ resolve |
 | Browser บนคอม | http://localhost:3000 ไม่ใช่ MQTT :1883 |
 
-Source ที่ยืนยันเส้นทาง: [firmware](../../firmware/esp32/hub_node/hub_node.ino), [Gateway](../../gateway/gateway_sensors.py), [Backend MQTT](../../backend/app/hub.py), [Controller](../../backend/app/controller.py), [Store](../../backend/app/store.py), [Dashboard](../../frontend/src/features/dashboard/Dashboard.tsx), [History](../../frontend/src/features/dashboard/HistoryPanel.tsx)
+Source ที่ยืนยันเส้นทาง: [firmware](../../firmware/esp32/hub_node/hub_node.ino), [Gateway](../../gateway/gateway_sensors.py), [Backend MQTT](../../backend/app/hub.py), [Controller](../../backend/app/controller.py), [Store](../../backend/app/store.py), [Dashboard](../../frontend/src/features/operate/OperatePage.tsx), [History](../../frontend/src/features/data/DataPage.tsx)
 
 ### QoS และข้อจำกัดที่ต้องอธิบายตามจริง
 

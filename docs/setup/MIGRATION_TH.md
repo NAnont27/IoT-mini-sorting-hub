@@ -8,7 +8,7 @@
 |---|---|
 | bench_hub/hub.py, controller.py, store.py | backend/app/ |
 | bench_hub/tests/ | backend/tests/ |
-| bench_hub/templates/index.html | frontend/src/features/dashboard/ และ src/app/ |
+| bench_hub/templates/index.html | frontend/src/features/{operate,setup,data}/ และ src/app/ (D032) |
 | bench_hub/gateway_sensors.py | gateway/gateway_sensors.py |
 | bench_hub/firmware/hub_node/ | firmware/esp32/hub_node/ |
 | firmware/bench/, gateway/bench/ | คงตำแหน่งเดิม |

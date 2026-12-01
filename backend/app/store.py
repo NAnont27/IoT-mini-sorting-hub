@@ -111,6 +111,30 @@ class Store:
         return {"items": [json.loads(row[0]) for row in rows], "total": total,
                 "page": page, "page_size": page_size, "pages": pages}
 
+    RESULTS = ("SORTED_A", "SORTED_B", "HOLD_DELIVERED", "FAULT", "ABORTED")
+
+    def summary(self, since_iso):
+        """Job counts per result for all time and since `since_iso` (UTC ISO, start of local day).
+
+        created is stored as UTC isoformat, so a string comparison orders it correctly.
+        MOCK- rows (backend/seed_mock_jobs.py) are counted separately so the UI can label them.
+        """
+        def counts(where, args):
+            with self.lock:
+                rows = self.db.execute(
+                    "SELECT result, job_id LIKE 'MOCK-%', COUNT(*) FROM jobs "
+                    "WHERE result IS NOT NULL" + where + " GROUP BY 1, 2", args).fetchall()
+            out = {name: 0 for name in self.RESULTS}
+            out["total"] = out["mock"] = 0
+            for result, mock, n in rows:
+                if result in out:
+                    out[result] += n
+                out["total"] += n
+                if mock:
+                    out["mock"] += n
+            return out
+        return {"today": counts(" AND created >= ?", (since_iso,)), "all": counts("", ())}
+
     def unfinished(self):
         with self.lock:
             return self.db.execute("SELECT detail FROM jobs WHERE result IS NULL").fetchall()

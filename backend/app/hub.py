@@ -8,6 +8,7 @@ import queue
 import re
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import paho.mqtt.client as mqtt
@@ -127,7 +128,7 @@ def build_app():
     @app.post("/api/settings")
     def settings():
         data = _json_object()
-        allowed = {"max_weight_g", "max_height_mm", "min_light_lux", "save_angle_for", "mode", "drive_sign", "rehome"}
+        allowed = {"max_weight_g", "max_height_mm", "min_light_lux", "save_angle_for", "mode", "drive_sign", "rehome", "zero_position"}
         unknown = sorted(set(data) - allowed)
         if unknown:
             raise ValueError("Unknown settings: " + ", ".join(unknown))
@@ -167,6 +168,15 @@ def build_app():
                 updated["target_angles_deg"] = {k: (v + shift if v is not None else None)
                                                 for k, v in updated["target_angles_deg"].items()}
                 updated["rehomed_gateway_session"] = gateway.get("session_id")
+            zero_from = None
+            if data.get("zero_position"):
+                # Gateway resets its multi-turn count to 0; saved points shift by the same
+                # amount so they still mean the same physical belt positions.
+                if not position_ok:
+                    raise ValueError("Need a fresh valid multi-turn AS5600 position")
+                zero_from = float(position)
+                updated["target_angles_deg"] = {k: (v - zero_from if v is not None else None)
+                                                for k, v in updated["target_angles_deg"].items()}
             if "save_angle_for" in data:
                 name = data["save_angle_for"]
                 if name not in ANGLE_POINTS or not position_ok:
@@ -181,7 +191,17 @@ def build_app():
             temporary.write_text(json.dumps(updated, indent=2, ensure_ascii=False), encoding="utf-8")
             temporary.replace(config_path)
             controller.config = updated
+            if zero_from is not None and not publish("sorter/gateway/cmd", {"action": "zero"}):
+                raise ValueError("Saved points shifted but MQTT is down; restart gateway and re-save points")
             return jsonify(controller.snapshot())
+
+    @app.get("/api/jobs/summary")
+    def jobs_summary():
+        # "Today" is the Asia/Bangkok calendar day (UTC+7, no DST), expressed in UTC.
+        local = datetime.now(timezone.utc) + timedelta(hours=7)
+        start = (local.replace(hour=0, minute=0, second=0, microsecond=0)
+                 - timedelta(hours=7)).isoformat()
+        return jsonify(store.summary(start))
 
     @app.get("/api/jobs")
     def jobs():
@@ -209,6 +229,7 @@ def build_app():
     @app.get("/api/ai/pending")
     def pending_ai():
         with lock:
+            controller.worker_seen = controller.clock()
             job = controller.job
             if not job or job["state"] != "WAIT_VISION":
                 return jsonify(job=None)

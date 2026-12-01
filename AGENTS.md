@@ -1,6 +1,6 @@
 # AGENTS.md — Mini Sorting Hub
 
-อัปเดตล่าสุด: **28 พฤศจิกายน 2026 (Asia/Bangkok)**
+อัปเดตล่าสุด: **29 พฤศจิกายน 2026 (Asia/Bangkok)**
 
 ไฟล์ handoff เดียวของโปรเจกต์สำหรับคนและ agent ที่มาทำต่อ ไม่สร้าง `Agent.md`/`agent.md` ซ้ำ; `frontend/AGENTS.md` เป็นกฎ framework ของ Next.js เท่านั้น
 
@@ -23,6 +23,8 @@
 ---
 
 ## Latest Handoff — อ่านก่อนทำต่อ
+
+**D032 29 พ.ย. — เว็บใหม่ทำแล้วใน source:** แถบเมนูซ้าย + แถบบน (ค้นหางาน/สลับธีม/กระดิ่ง/ปุ่มหยุด), 4 หน้า `/` `/setup` `/data` `/ocr-test`, กรอบรหัสช่อง + เส้นขั้นตอน + นับถอยหลัง, ข้อความไทยจาก `lib/hub/labels.ts`, โทนสว่างเป็นค่าเริ่มต้น; backend เพิ่ม `GET /api/jobs/summary` และ snapshot `stage`/`ages_s`/`skip_sensor_checks`/`worker_seen_s` (59 tests, typecheck/lint/build ผ่าน, ตรวจหน้าตาด้วย mock backend บนคอม) — **ต้อง scp `controller.py` `hub.py` `store.py` ไป Pi** ไม่งั้นยอด/นับถอยหลังไม่ขึ้น; ยังไม่ทดสอบกับเครื่องจริง. ประวัติการออกแบบ: (ยังไม่ลงมือ; 29 พ.ย. ผู้ใช้เปลี่ยน layout ตามภาพอ้างอิง = **แถบเมนูซ้าย + แถบบน (ค้นหางาน/สลับธีม/แจ้งเตือน) + การ์ดตัวเลขมีไอคอน**, ปุ่มหยุดล่างสุดของแถบซ้าย, **เปิดมาโทนสว่าง** มีปุ่มสลับโทนมืด): แยก 4 หน้า `/` คัดแยก, `/setup` checklist 5 ขั้น, `/data` ยอด+JOB LOG+กราฟ, `/ocr-test`; สไตล์ "ป้ายพัสดุ" (กรอบรหัสช่องตัวใหญ่) สี teal + สีประจำช่อง A ฟ้า/B ม่วง/HOLD อำพัน ตามระบบ dark mode; ปุ่มหยุดอยู่ทุกหน้า; ตาม Apple HIG (tab bar ล่างบน iPhone, sheet, 44 pt, Dynamic Type, VoiceOver). สเปกเต็ม 8 หน้าจอ: claude.ai/artifact/2aVgPwGhTDmU6EGcRZ4AoP (artifact ส่วนตัว). ต้องเพิ่ม backend: `/api/jobs/summary`, เวลาเข้า state + timeout, เวลา worker ล่าสุด, flag โหมดทดสอบ
 
 **D031 28 พ.ย. — กลับขาเดิม:** ผู้ใช้ลอง TRIG 21 / ECHO 18 แล้วค่าไม่ตรง ติด ๆ ดับ จึงกลับเป็น SRF05 TRIG **12** / ECHO **13**, ปุ่มพัก **10** (D024); firmware/เอกสารคืนแล้ว ยังไม่ upload. (ประวัติ D030:) SRF05 TRIG 12→**GPIO21** (เดิมตั้ง 10 แล้วเปลี่ยนเป็น 21), ECHO 13→**GPIO18** (ผ่าน 10k/15k เหมือนเดิม); ปุ่มพัก 10→**GPIO12**; GPIO13 ว่าง. แก้ hub_node, bench 03e/06, pin map และคู่มือแล้ว — **ยังไม่ compile/upload/ย้ายสายจริง**; ย้ายสายตอนถอดไฟทุกแหล่ง
 
@@ -154,7 +156,7 @@ flowchart TB
 PAUSED_OPERATOR → กดเริ่ม → IDLE
 → (D029) วางกล่องบนที่ชั่ง: น้ำหนัก ≥ min และนิ่ง + ความสูงไม่เกิน max + IR สายพานว่าง → สร้าง job_id (บันทึกน้ำหนัก/ความสูง/แสง; แสงน้อย = เตือน)
 → WAIT_DECISION / WAIT_VISION: กล่องยังอยู่บนที่ชั่ง กล้องถ่าย OCR (ยกออกก่อน → FAULT PARCEL_REMOVED_BEFORE_DECISION)
-→ ได้ A/B/HOLD → WAIT_TRANSFER: คนยกไปวางบนสายพาน: ที่ชั่งว่าง + IR สายพาน = true → POSITION: MG996R พาสายพาน → AS5600 มุมถูกและนิ่งตาม dwell (IR ว่างระหว่างนี้เป็นปกติ)
+→ ได้ A/B/HOLD → WAIT_TRANSFER: คนยกไปวางบนสายพาน: IR สายพาน = true (29 พ.ย. ตัดเงื่อนไขที่ชั่งว่าง) → POSITION: MG996R พาสายพาน → AS5600 มุมถูกและนิ่งตาม dwell (IR ว่างระหว่างนี้เป็นปกติ)
 → RELEASE: MG90S ปัดลงช่อง → VERIFY_EXIT: IR สายพานว่าง → CLOSING (COMPLETE: เก็บตัวปัด + สายพานกลับ HOME)
 → RETURN: AS5600 ยืนยัน HOME → บันทึกผล → IDLE
 ```
@@ -171,7 +173,7 @@ PAUSED_OPERATOR → กดเริ่ม → IDLE
 | คำสั่งไม่ได้ ACK | FAULT `COMMAND_TIMEOUT` (ไม่ retry อัตโนมัติ) |
 | ESP32 reboot กลาง job | FAULT `NODE_REBOOT` |
 
-- เคลียร์ fault ได้เมื่อ IR ถาดว่างและถาดชั่งว่าง; fault คงเป็น fault ไม่กลายเป็นสำเร็จ
+- เคลียร์ fault ได้เมื่อ IR สายพานว่าง (29 พ.ย. ไม่ต้องรอที่ชั่งว่าง); fault คงเป็น fault ไม่กลายเป็นสำเร็จ
 - พักก่อนปล่อย → ไม่ปล่อย; พักหลังปล่อย → จบ job นั้นแล้วพักชิ้นถัดไป; ปุ่มพักไม่ใช่ E-Stop
 - ถ้าแม่เหล็ก AS5600 ยังไม่ยึดแกน การหมุนด้วยมือคือ feedback จำลอง ต้องบันทึกตามจริง
 - รุ่นส่งงานแทนขั้นเลือกช่องด้วยผล AI; interlock เดิมคงไว้
@@ -183,7 +185,7 @@ PAUSED_OPERATOR → กดเริ่ม → IDLE
 ```text
 Project/
 ├── AGENTS.md / README.md / .gitignore / .gitattributes
-├── frontend/   src/app/, src/features/dashboard/, src/lib/api/, src/types/   (คอม)
+├── frontend/   src/app/, src/components/, src/features/{operate,setup,data,ocr-test}/, src/lib/, src/types/   (คอม)
 ├── backend/    app/ (hub, controller, store), tests/, *.example                (Pi)
 ├── gateway/    gateway_sensors.py, bench/, *.example                           (Pi)
 ├── ai/         mini_sorting_ai/, tests/, fixtures/  — โมดูลทีม AI (มากับ origin/dev)
@@ -210,7 +212,7 @@ Project/
 | `firmware/esp32/hub_node/hub_node.ino` | Firmware รวม |
 | `backend/app/hub.py` / `controller.py` / `store.py` | HTTP+MQTT / state machine / SQLite+Influx |
 | `gateway/gateway_sensors.py` | AS5600/BH1750 → MQTT |
-| `frontend/src/features/dashboard/` | Dashboard, Settings (สลับโหมด), Jobs, History, ServoTestPanel, CameraPanel, VisionPanel |
+| `frontend/src/components/AppShell.tsx` + `features/{operate,setup,data}/` | D032: แถบนำทาง/ปุ่มหยุด, หน้าคัดแยก (คำสั่งถัดไป, fault checklist), ตั้งค่า (เซนเซอร์, ขีดจำกัด, จำตำแหน่งสายพาน, ตัวปัด, โหมด), ข้อมูล (ยอด, ประวัติงาน, กราฟ) |
 | `frontend/src/features/ocr-test/` + `src/app/ocr-test/` | หน้าทดสอบ OCR/extraction `/ocr-test` |
 | `ai/mini_sorting_ai/ocr.py` / `worker.py`, `ai/run_worker.py`, `ai/run_test_server.py` | OCR, vision worker และ service หน้าทดสอบ (รันบนคอม D026) |
 | `docs/hardware/wiring_v2/` | ผัง v2 — **ภาพยังวาด E18 สี่ตัว ล้าสมัยตาม D011** ยึด pin map ในไฟล์นี้/คู่มือ |
@@ -332,12 +334,13 @@ BH1750 + AS5600 ขนานบนบัสเดียว: **pin1 = 3.3V, pin6 
 |---|---|
 | `resume` / `pause` | resume ต้องไม่มี readiness error / fault |
 | `target` A/B/HOLD | job อยู่ `WAIT_DECISION` (bench mode) |
-| `reset` | สถานะ FAULT + IR ถาดว่าง + ถาดชั่งว่าง |
+| `reset` | สถานะ FAULT + IR สายพานว่าง (29 พ.ย. ตัดเงื่อนไขที่ชั่งว่าง) |
 | `retry_ai` | `PAUSED_AI` |
 | `servo_test` (gate เท่านั้น, 0–180) | `PAUSED_OPERATOR` + ไม่มี job; fire-and-forget, ACK ≠ มุมจริง |
+| `reset_node` | พัก + ไม่มี job + E18 ว่าง: ส่ง RESET ล้าง fault ที่ค้างใน ESP32 |
 | `stop` | ทุกสถานะ: พักรับงาน + ส่ง DRIVE 0 เสมอ (D028) |
 | `jog` (direction −1/0/1, slow) / `goto` (HOME/A/B/HOLD) | `PAUSED_OPERATOR` + ไม่มี job (D028); jog ต้องส่งซ้ำ ~150 ms ไม่งั้น ESP32 หยุดเอง |
-| settings: max weight/height, `min_light_lux` (เตือนแสงน้อย), `save_angle_for`, `drive_sign` (±1), `rehome` | ไม่มี job; ตำแหน่ง (`position_deg`) ต้องสด ≤3s + valid + ไม่ทับช่องอื่น |
+| settings: max weight/height, `min_light_lux` (เตือนแสงน้อย), `save_angle_for`, `drive_sign` (±1), `rehome`, `zero_position` (ตั้งตำแหน่งปัจจุบันเป็น 0° + เลื่อนจุดที่จำ, ส่ง `sorter/gateway/cmd`) | ไม่มี job; ตำแหน่ง (`position_deg`) ต้องสด ≤3s + valid + ไม่ทับช่องอื่น |
 
 ### Backend
 
@@ -376,7 +379,8 @@ BH1750 + AS5600 ขนานบนบัสเดียว: **pin1 = 3.3V, pin6 
 - Camera: preview บน Dashboard = เฟรมเต็มย่อ ÷`CAMERA_PREVIEW_SCALE` (3 → 640×360, JPEG q70, cache 0.15 s, เลือก 1/2/5 fps บนเว็บ); OCR ใช้ `full_jpeg()` 1920×1080 ใหม่ทุกครั้ง (`/api/camera/capture`, `snapshot.jpg?full=1`)
 - Vision: `POST /api/camera/capture` {job_id, vision_attempt} ใช้ได้เฉพาะ job ที่ WAIT_VISION ตรงกัน ถ่ายภาพใหม่ (ไม่ใช้ cache) เก็บ `backend/data/images/` และ header `X-Image-Path`; `GET /api/camera/job/<job_id>/<n>.jpg`; `/api/settings` รับ `mode` bench/ai (พักและไม่มี job); worker `ai/run_worker.py` ส่ง PIPELINE_ERROR เมื่อถ่าย/OCR ไม่ได้ (→ FAULT), Gemini ล่ม → SERVICE_ERROR (→ PAUSED_AI); ชื่อ/ห้องผู้รับไม่เก็บใน job (VISION_PUBLIC_FIELDS)
 - Camera: `GET /api/camera/snapshot.jpg` (JPEG, 503+เหตุผลเมื่อไม่มีกล้อง), `GET /api/camera/status`; `CAMERA_ENABLED` ใน `backend/.env`; Pi ต้องมี `python3-picamera2` และ `.venv` เห็น system site-packages; ห้ามรันโปรแกรมอื่นจับกล้องพร้อม backend
-- `/api/jobs?q=&page=1&page_size=20` (page_size 1–100) คืน `{items,total,page,page_size,pages}` เรียงใหม่สุดก่อน; JobsPanel แบ่งหน้าละ 10
+- `/api/jobs?q=&page=1&page_size=20` (page_size 1–100) คืน `{items,total,page,page_size,pages}` เรียงใหม่สุดก่อน; หน้าข้อมูลแบ่งหน้าละ 10
+- `GET /api/jobs/summary` คืน `{today, all}` นับตาม result (SORTED_A/B, HOLD_DELIVERED, FAULT, ABORTED, total, mock) โดย "วันนี้" = วันตามเวลาไทย; `/api/status` มี `stage {age_s, timeout_s}`, `ages_s` ต่อ topic, `skip_sensor_checks`, `worker_seen_s` (เวลาตั้งแต่ worker เรียก `/api/ai/pending` ล่าสุด)
 - Routes: `/api/status`, `/api/control`, `/api/settings`, `/api/jobs`, `/api/history`, `GET /api/ai/pending`, `POST /api/ai/result` (RESOLVED/HOLD/RETRY_CAPTURE/SERVICE_ERROR/PIPELINE_ERROR ตาม `docs/ai/AI_INTERFACE_TH.md`)
 - โมดูล `ai/` ของทีม AI ใช้ต่อ ไม่สร้าง pipeline ซ้ำ; AI ไม่สั่ง GPIO/MQTT มอเตอร์ตรง
 
@@ -502,6 +506,7 @@ BH1750 + AS5600 ขนานบนบัสเดียว: **pin1 = 3.3V, pin6 
 | D029 | 28 พ.ย. | ผู้ใช้เปลี่ยน flow ให้**วัดความสูง แสง และถ่าย OCR ตอนกล่องอยู่บนที่ชั่ง**: E18 คงที่สายพาน; ยกไปสายพาน**หลังได้ช่อง**; แสงน้อย**เตือนอย่างเดียว**; บันทึกความสูง/แสง**ตอนเริ่ม job** | confirmed by user; source แก้แล้ว ยังไม่ทดสอบบนอุปกรณ์ |
 | D030 | 28 พ.ย. | ผู้ใช้ขอย้ายขาไม่ให้สายเบียดกัน: SRF05 TRIG **GPIO21** (ตอนแรก 10 แล้วผู้ใช้เปลี่ยน) / ECHO **GPIO18** (ผ่าน 10k/15k), ปุ่มพักย้ายไป **GPIO12**; GPIO13 ว่าง; แทนขาใน D024 | superseded by D031 |
 | D031 | 28 พ.ย. | ผู้ใช้รายงานว่าขา 21/18 ค่าไม่ตรง ติด ๆ ดับ ขอกลับไปใช้ 12/13: SRF05 TRIG 12 / ECHO 13, ปุ่มพัก 10 ตาม D024; แทน D030 | confirmed by user; ยังไม่ upload |
+| D032 | 29 พ.ย. | ผู้ใช้ให้ออกแบบเว็บใหม่ผ่านการสัมภาษณ์: แยก 4 หน้า (คัดแยก/ตั้งค่า/ข้อมูล/OCR), หน้าคัดแยกเน้นคำสั่งถัดไป, sensor+readiness ไปหน้าตั้งค่า (เหลือแถบเตือนในหน้าคัดแยก), ตั้งค่าเป็น checklist, หน้าข้อมูลมียอดวันนี้+ทั้งหมด (ต้องมี `/api/jobs/summary`), สไตล์สว่าง teal + สีประจำช่อง ตามระบบ dark mode, ข้อความไทยมีโค้ดเล็กกำกับ; แบบป้ายพัสดุ + Apple HIG spec; ต่อมาเปลี่ยนเป็น layout แถบเมนูซ้ายตามภาพอ้างอิง เปิดมาโทนสว่าง | confirmed by user (สั่งลงมือ 29 พ.ย.); source ทำแล้ว ยังไม่ทดสอบกับเครื่องจริง |
 | D026 | 25 พ.ย. | ผู้ใช้เลือก**รัน OCR/AI บนคอม** หลัง paddlepaddle segfault บน Pi 5: vision worker (`ai/run_worker.py --backend http://<pi>:5000`) และ service หน้าทดสอบ (`ai/run_test_server.py`, :5100; Next rewrite `/api/ai/test` → `AI_SERVICE_URL`) รันบนคอม; Pi ยังถือกล้อง/controller/MQTT/DB; ภาพส่งผ่าน HTTP ใน LAN | confirmed by user; คอมต้องเปิดตลอดระหว่างโหมด AI |
 
 เปลี่ยนคำตัดสินให้เพิ่มแถวใหม่ระบุว่าแทน ID ใด ไม่ลบแถวเดิม

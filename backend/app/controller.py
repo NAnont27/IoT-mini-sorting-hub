@@ -26,6 +26,8 @@ def circular_error(a, b):
     return abs((a - b + 180) % 360 - 180)
 
 
+HOLD_BAND = 1.5  # stopped belt counts as "at the point" within 1.5x angle_tolerance_deg
+
 DRIVE_DEFAULTS = {"drive_fast_speed": 60, "drive_slow_speed": 25, "drive_slow_zone_deg": 90,
                   "drive_sign": 1, "drive_ttl_ms": 400, "drive_resend_s": 0.15,
                   "drive_wrong_way_deg": 45}
@@ -41,6 +43,9 @@ def public_vision_result(result):
     return {key: result[key] for key in VISION_PUBLIC_FIELDS if key in result}
 
 
+REMOVED_CONFIRM_S = 1.5  # scale must read empty this long before PARCEL_REMOVED_BEFORE_DECISION
+
+
 class Controller:
     def __init__(self, config, store, publish, clock=time.monotonic):
         self.config, self.store, self.publish, self.clock = config, store, publish, clock
@@ -52,12 +57,14 @@ class Controller:
         self.broker = False
         self.last_ping = 0
         self.angle_since = None
+        self.removed_since = None
         self.events_seen = set()
         self.position_done = False
         self.resume_state = None
         self.drive = {"speed": 0, "sent": -1e9, "best": None, "point": None}
         self.manual_goto = None
         self.drive_error = None
+        self.worker_seen = None  # clock() of the last vision-worker poll (/api/ai/pending)
         self.last_gateway_metric = -1e9
         # Restarting a controller never silently continues a previously open gate/job.
         for row in store.unfinished():
@@ -146,7 +153,8 @@ class Controller:
         # in backend/.env to ignore sensor/calibration readiness; MQTT must still be up.
         # Remove/unset before any real BENCH run: servos can move without valid feedback.
         if os.environ.get("BENCH_SKIP_SENSOR_CHECKS") == "1":
-            return [e for e in errors if e == "MQTT disconnected"]
+            # A latched ESP32 fault would reject every command, so it is never skipped.
+            return [e for e in errors if e in ("MQTT disconnected", "Node fault; clear route then reset")]
         return errors
 
     def _tray_ir(self):
@@ -298,8 +306,8 @@ class Controller:
         elif action == "reset":
             if not self.job or self.job["state"] not in {"FAULT", "PAUSED_AI"}:
                 raise ValueError("No fault/AI pause to clear")
-            if not self.route_clear() or not self.empty():
-                raise ValueError("Remove parcels; conveyor IR and scale must be clear")
+            if not self.route_clear():  # user 29 Nov: scale need not be empty to clear
+                raise ValueError("Remove parcels; conveyor IR must be clear")
             self.pending = None
             self.state("RESETTING")
             try:
@@ -307,6 +315,14 @@ class Controller:
             except ValueError:
                 self.state("FAULT")
                 raise
+        elif action == "reset_node":
+            # ESP32 still latched a fault but the backend has no job for it (e.g. backend
+            # restarted). Same safety rule as clearing a job fault: the conveyor IR must be clear.
+            if self.job or not self.paused:
+                raise ValueError("reset_node needs PAUSED_OPERATOR and no active job")
+            if not self.route_clear():
+                raise ValueError("Remove parcels; conveyor IR must be clear")
+            self._send("RESET")
         elif action == "stop":
             # D028 web STOP: always allowed. Pauses intake, cancels go-to, and sends a stop
             # even if the controller believes the belt is already still (it may be wrong).
@@ -473,12 +489,19 @@ class Controller:
             return
         if state in {"WAIT_DECISION", "WAIT_VISION"} and self.empty():
             # D029: the camera sees the parcel on the scale; lifting it before A/B/HOLD is known
-            # would leave the decision without its parcel.
-            self.fail("PARCEL_REMOVED_BEFORE_DECISION")
-            return
+            # would leave the decision without its parcel. Must stay empty REMOVED_CONFIRM_S so a
+            # single HX711 glitch or a hand nudging the parcel does not fault the job.
+            if self.removed_since is None:
+                self.removed_since = self.clock()
+            if self.clock() - self.removed_since >= REMOVED_CONFIRM_S:
+                self.removed_since = None
+                self.fail("PARCEL_REMOVED_BEFORE_DECISION")
+                return
+        else:
+            self.removed_since = None
         if state == "WAIT_TRANSFER":
             # Decision made: operator lifts the parcel from the scale onto the conveyor pickup.
-            if self.empty() and self.tray_present():
+            if self.tray_present():  # user 29 Nov: E18 alone; scale need not read empty
                 self.position_done = False
                 self.angle_since = None
                 self._reset_drive(self.job["target_bin"])
@@ -540,7 +563,10 @@ class Controller:
         elif distance > best + self._drive_cfg("drive_wrong_way_deg"):
             self.stop_drive()
             return None
-        if distance <= self.config["angle_tolerance_deg"]:
+        # Hysteresis: stop inside the tolerance, but once stopped only restart when the belt
+        # coasted beyond 1.5x tolerance; otherwise the belt hunts back and forth.
+        limit = self.config["angle_tolerance_deg"] * (HOLD_BAND if self.drive["speed"] == 0 else 1)
+        if distance <= limit:
             self.stop_drive()
             return True
         level = "drive_fast_speed" if distance > self._drive_cfg("drive_slow_zone_deg") else "drive_slow_speed"
@@ -571,7 +597,7 @@ class Controller:
         """AS5600 multi-turn position within tolerance of the saved point for angle_dwell_s."""
         measured = self._position()
         target = self.config["target_angles_deg"][point]
-        if not isinstance(measured, (int, float)) or abs(measured - target) > self.config["angle_tolerance_deg"]:
+        if not isinstance(measured, (int, float)) or abs(measured - target) > self.config["angle_tolerance_deg"] * HOLD_BAND:
             self.angle_since = None
             return False
         if self.angle_since is None:
@@ -600,4 +626,22 @@ class Controller:
                 "influx_status": self.store.influx_status,
                 "pending_command": self.pending["message"] if self.pending else None,
                 "drive": {"speed": self.drive["speed"], "point": self.drive["point"],
-                          "manual_goto": self.manual_goto, "error": self.drive_error}}
+                          "manual_goto": self.manual_goto, "error": self.drive_error},
+                # D032 web UI: countdown for the current stage, test-flag banner, worker liveness.
+                "stage": self._stage_info(),
+                "ages_s": {topic: round(self.clock() - at, 1) for topic, at in self.received.items()},
+                "skip_sensor_checks": os.environ.get("BENCH_SKIP_SENSOR_CHECKS") == "1",
+                "worker_seen_s": (None if self.worker_seen is None
+                                  else round(self.clock() - self.worker_seen, 1))}
+
+    STAGE_TIMEOUTS = {"WAIT_TRANSFER": "transfer_timeout_s", "WAIT_VISION": "vision_timeout_s",
+                      "POSITION": "position_timeout_s", "RETURN": "position_timeout_s",
+                      "RELEASE": "exit_timeout_s", "VERIFY_EXIT": "exit_timeout_s",
+                      "CLOSING": "exit_timeout_s"}
+
+    def _stage_info(self):
+        if not self.job or "stage_started" not in self.job:
+            return None
+        key = self.STAGE_TIMEOUTS.get(self.job["state"])
+        return {"age_s": round(self.clock() - self.job["stage_started"], 1),
+                "timeout_s": self.config.get(key) if key else None}

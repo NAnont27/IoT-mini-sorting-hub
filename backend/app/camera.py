@@ -28,6 +28,12 @@ class Camera:
         self.min_interval_s = min_interval_s
         # Dashboard preview = full frame / CAMERA_PREVIEW_SCALE (3 -> 640x360); OCR keeps full size.
         self.preview_scale = max(1, int(os.getenv("CAMERA_PREVIEW_SCALE", "3")))
+        # Rotate every frame (preview and OCR) clockwise by 0/90/180/270 degrees so the label
+        # reads upright however the camera is mounted over the scale.
+        rotate = int(os.getenv("CAMERA_ROTATE", "0")) % 360
+        if rotate not in (0, 90, 180, 270):
+            raise ValueError("CAMERA_ROTATE must be 0, 90, 180 or 270")
+        self.rotate = rotate
         self._lock = threading.Lock()
         self._camera = None
         self._error = None if self.enabled else "CAMERA_ENABLED=0"
@@ -78,7 +84,11 @@ class Camera:
         try:
             image = self._camera.capture_image("main")
             if scale > 1:
-                image = image.reduce(scale)  # 1920x1080 / 3 = 640x360, cheap integer box filter
+                image = image.reduce(scale)
+            if self.rotate:
+                from PIL import Image
+                image = image.transpose({90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180,
+                                         270: Image.Transpose.ROTATE_90}[self.rotate])  # 1920x1080 / 3 = 640x360, cheap integer box filter
             image.convert("RGB").save(buffer, format="JPEG", quality=quality)
         except Exception as exc:
             logging.exception("Camera capture failed")

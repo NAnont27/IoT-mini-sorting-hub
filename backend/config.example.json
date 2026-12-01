@@ -5,7 +5,7 @@
   "min_weight_g": 20,
   "max_weight_g": null,
   "max_height_mm": null,
-  "angle_tolerance_deg": 5,
+  "angle_tolerance_deg": 10,
   "angle_dwell_s": 0.5,
   "target_angles_deg": {"A": null, "B": null, "HOLD": null, "HOME": null},
   "position_timeout_s": 30,

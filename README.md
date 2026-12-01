@@ -9,7 +9,7 @@
 ```text
 Project/
 ├── frontend/          # Next.js App Router + TypeScript + Tailwind
-│   └── src/           # app, features/dashboard, lib/api, types
+│   └── src/           # app, components, features/{operate,setup,data,ocr-test}, lib, types
 ├── backend/           # Flask API, controller, SQLite/InfluxDB
 │   ├── app/
 │   └── tests/

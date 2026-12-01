@@ -38,7 +38,15 @@ export interface HubSnapshot {
   influx_status: string;
   pending_command: Record<string, unknown> | null;
   drive?: { speed: number; point: string | null; manual_goto: string | null; error: string | null };
+  stage?: { age_s: number; timeout_s: number | null } | null;
+  ages_s?: Record<string, number>;
+  skip_sensor_checks?: boolean;
+  worker_seen_s?: number | null;
 }
+
+export type ResultKey = "SORTED_A" | "SORTED_B" | "HOLD_DELIVERED" | "FAULT" | "ABORTED";
+export type SummaryCounts = Record<ResultKey | "total" | "mock", number>;
+export interface JobSummary { today: SummaryCounts; all: SummaryCounts }
 
 export interface History {
   source: string;

@@ -126,13 +126,15 @@ class ControllerTests(unittest.TestCase):
         self.c.tick()
         self.assertIsNone(self.c.job)
 
-    def test_belt_waits_until_parcel_moves_from_scale_to_conveyor(self):
+    def test_belt_starts_when_e18_sees_parcel_even_if_scale_not_empty(self):
         self.place()
         self.c.operator("target", target_bin="A")
-        self.refresh(weight=100, tray=True)  # still on the scale too
+        self.refresh(weight=100, tray=False)
         self.c.tick()
         self.assertEqual(self.c.job["state"], "WAIT_TRANSFER")
-        self.assertNotIn("POSITION", [p.get("action") for _, p in self.sent])
+        self.refresh(weight=100, tray=True)  # scale reading ignored (user 29 Nov)
+        self.c.tick()
+        self.assertIn("POSITION", [p.get("action") for _, p in self.sent])
 
     def test_transfer_timeout_faults(self):
         self.place()
@@ -144,6 +146,18 @@ class ControllerTests(unittest.TestCase):
 
     def test_lifting_before_decision_faults(self):
         self.place()
+        self.refresh(weight=0, tray=True)
+        self.c.tick()
+        self.assertIn(self.c.job["state"], {"WAIT_DECISION", "WAIT_VISION"})  # one empty sample is not enough
+        self.refresh(weight=100)
+        self.c.tick()
+        self.now += 2
+        self.refresh(weight=100)
+        self.c.tick()
+        self.assertIn(self.c.job["state"], {"WAIT_DECISION", "WAIT_VISION"})  # glitch recovered
+        self.refresh(weight=0, tray=True)
+        self.c.tick()
+        self.now += 1.6
         self.refresh(weight=0, tray=True)
         self.c.tick()
         self.assertEqual(self.c.job["reason"], "PARCEL_REMOVED_BEFORE_DECISION")
@@ -391,6 +405,19 @@ class ControllerTests(unittest.TestCase):
         self.c.operator("stop")
         self.assertEqual(self.drives()[-1], 0)
         self.assertTrue(self.c.paused)
+
+    def test_snapshot_reports_stage_countdown_and_worker(self):
+        self.assertIsNone(self.c.snapshot()["stage"])
+        self.place()
+        self.c.operator("target", target_bin="A")
+        self.now += 12
+        stage = self.c.snapshot()["stage"]
+        self.assertEqual(stage["timeout_s"], 60)
+        self.assertEqual(stage["age_s"], 12)
+        self.assertIsNone(self.c.snapshot()["worker_seen_s"])
+        self.assertEqual(self.c.snapshot()["ages_s"]["sorter/weight"], 12)
+        self.c.worker_seen = self.now - 3
+        self.assertEqual(self.c.snapshot()["worker_seen_s"], 3)
 
     def test_lost_turn_count_blocks_until_rehome(self):
         self.feed("sorter/gateway", angle_valid=True, angle_deg=30, position_deg=30,

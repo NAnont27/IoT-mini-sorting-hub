@@ -1,5 +1,5 @@
-import { Dashboard } from "@/features/dashboard/Dashboard";
+import { OperatePage } from "@/features/operate/OperatePage";
 
 export default function HomePage() {
-  return <Dashboard />;
+  return <OperatePage />;
 }

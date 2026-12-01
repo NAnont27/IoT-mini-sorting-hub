@@ -59,6 +59,17 @@ def read_angle(bus):
 def main():
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="hub-pi-sensors")
     client.username_pw_set(os.environ["MQTT_USER"], os.environ["MQTT_PASSWORD"])
+    zero_request = {"pending": False}
+
+    def on_message(_client, _userdata, message):
+        try:
+            if json.loads(message.payload).get("action") == "zero":
+                zero_request["pending"] = True
+        except (ValueError, AttributeError):
+            pass
+
+    client.on_connect = lambda c, *_: c.subscribe("sorter/gateway/cmd", qos=1)
+    client.on_message = on_message
     client.connect(os.getenv("MQTT_HOST", "127.0.0.1"), int(os.getenv("MQTT_PORT", "1883")))
     client.loop_start()
     session = uuid.uuid4().hex
@@ -102,6 +113,12 @@ def main():
                     except OSError as exc:
                         light_started = False
                         light = {"light_valid": False, "light_error": str(exc)}
+                if zero_request["pending"] and raw is not None:
+                    zero_request["pending"] = False
+                    position = 0.0  # web "ตั้งเป็น 0°"; backend already shifted saved points
+                    angle["position_deg"] = 0.0
+                    save_state(raw, position)
+                    saved_position = position
                 if now - last_publish >= PUBLISH_S:
                     last_publish = now
                     payload = {"schema_version": 1, "device_id": "gateway-01",

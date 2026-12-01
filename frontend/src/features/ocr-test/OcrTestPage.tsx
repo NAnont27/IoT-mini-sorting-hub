@@ -1,11 +1,14 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { CameraPanel } from "@/features/dashboard/CameraPanel";
+import { CameraCard } from "@/components/CameraCard";
+import { Icon } from "@/components/Icon";
+import { Banner, SectionHead, SortCode, Why } from "@/components/ui";
+import { reasonText } from "@/lib/hub/labels";
+import type { TargetBin } from "@/types/hub";
 
 // Test bench for the AI team: one image -> PaddleOCR -> Gemini extraction -> demo registry.
-// Calls Flask POST /api/ai/test; it never creates jobs or moves motors.
+// POST /api/ai/test goes to ai/run_test_server.py on this PC (D026); it never creates jobs or moves motors.
 
 interface OcrLine { text: string; confidence: number }
 interface TestReport {
@@ -22,9 +25,7 @@ const fieldLabels: Record<string, string> = {
   tracking_id: "เลขพัสดุ", source_excerpt: "ข้อความที่ใช้อ้างอิง", issues: "ข้อสังเกตของ AI",
 };
 
-function ms(value: number | null | undefined) {
-  return typeof value === "number" ? `${(value / 1000).toFixed(2)} s` : "—";
-}
+const seconds = (value: number | null | undefined) => (typeof value === "number" ? `${(value / 1000).toFixed(1)} วิ` : "—");
 
 export function OcrTestPage() {
   const [file, setFile] = useState<File | null>(null);
@@ -35,7 +36,6 @@ export function OcrTestPage() {
   const [report, setReport] = useState<TestReport | null>(null);
   const [elapsed, setElapsed] = useState<number | null>(null);
 
-  // Release the object URL when it is replaced or the page unmounts.
   useEffect(() => () => { if (preview) URL.revokeObjectURL(preview); }, [preview]);
 
   function choose(next: File | null) {
@@ -56,12 +56,14 @@ export function OcrTestPage() {
         cache: "no-store",
         signal: AbortSignal.timeout(130_000),
       });
-      const data = await response.json().catch(() => ({ error: `Backend ไม่ส่ง JSON (HTTP ${response.status})` }));
+      const data = await response.json().catch(() => ({ error: `OCR service ไม่ส่ง JSON (HTTP ${response.status})` }));
       if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
       setReport(data as TestReport);
       if (capture) setPreview(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(/fetch|ECONNREFUSED|502|503|504/.test(message)
+        ? `ติดต่อ OCR service บนคอมไม่ได้ ตรวจว่ารัน ai\\run_test_server.py อยู่ (${message})` : message);
     } finally {
       setElapsed(performance.now() - started);
       setBusy(false);
@@ -69,73 +71,78 @@ export function OcrTestPage() {
   }
 
   const fields = report?.extraction?.fields ?? null;
+  const res = report?.resolution;
+  const bin = res?.target_bin === "A" || res?.target_bin === "B" || res?.target_bin === "HOLD" ? (res.target_bin as TargetBin) : null;
+
   return (
-    <main style={{ maxWidth: 1100, margin: "0 auto", padding: "24px 16px", display: "grid", gap: 20 }}>
-      <header className="section-heading">
-        <div><p className="eyebrow">AI TEST BENCH</p><h1>ทดสอบ OCR และ Extraction</h1>
-          <p className="muted">ภาพ → OpenCV + PaddleOCR → Gemini → ทะเบียนตัวอย่าง (ไม่สร้าง job และไม่ขยับกลไก) · ใช้ฉลากข้อมูลสมมติเท่านั้น</p></div>
-        <Link className="button secondary" href="/">← กลับหน้าควบคุม</Link>
-      </header>
+    <>
+      <div className="page-head"><div><h1>ทดสอบอ่านฉลาก</h1><p>ภาพ → OCR → Gemini → ทะเบียนตัวอย่าง ไม่สร้างงานและไม่ขยับมอเตอร์</p></div></div>
+      <Banner tone="info">ใช้ฉลากข้อมูลสมมติเท่านั้น หน้านี้แสดงชื่อและห้องผู้รับ</Banner>
 
-      <section className="content-section" style={{ display: "grid", gap: 12 }}>
-        <div className="actions" style={{ display: "flex", flexWrap: "wrap", gap: 12, alignItems: "center" }}>
-          <input type="file" accept="image/jpeg,image/png" disabled={busy} onChange={(e) => choose(e.target.files?.[0] ?? null)} />
-          <button className="button" disabled={busy || !file} onClick={() => void run(false)}>อ่านภาพที่อัปโหลด</button>
-          <button className="button secondary" disabled={busy} onClick={() => void run(true)}>ถ่ายจากกล้อง Pi แล้วอ่าน</button>
-          <label style={{ display: "flex", gap: 6, alignItems: "center" }}><input type="checkbox" checked={useAi} disabled={busy} onChange={(e) => setUseAi(e.target.checked)} />ส่ง Gemini ด้วย (ปิด = OCR อย่างเดียว ไม่ใช้โควต้า)</label>
+      <div className="split">
+        <div className="stack">
+          <section className="card">
+            <SectionHead title="ภาพ" />
+            <div className="btn-row">
+              <button className="btn btn-primary" disabled={busy} onClick={() => void run(true)}><Icon name="camera" />ถ่ายจากกล้อง Pi แล้วอ่าน</button>
+              <label className="btn btn-tinted" style={{ cursor: busy ? "not-allowed" : "pointer" }}>
+                เลือกไฟล์ภาพ
+                <input type="file" accept="image/jpeg,image/png" disabled={busy} hidden onChange={(e) => choose(e.target.files?.[0] ?? null)} />
+              </label>
+              <button className="btn btn-outline" disabled={busy || !file} onClick={() => void run(false)}>อ่านไฟล์ที่เลือก</button>
+            </div>
+            {!file && <Why>เลือกไฟล์ JPEG หรือ PNG ก่อนกด อ่านไฟล์ที่เลือก</Why>}
+            <label className="check"><input type="checkbox" checked={useAi} disabled={busy} onChange={(e) => setUseAi(e.target.checked)} />ใช้ Gemini แยกข้อมูลผู้รับ (ปิด = OCR อย่างเดียว ไม่ใช้โควต้า)</label>
+            {/* eslint-disable-next-line @next/next/no-img-element -- local preview of the chosen file */}
+            {preview && <img src={preview} alt="ภาพที่เลือก" className="preview-img" style={{ marginTop: 12 }} />}
+          </section>
+          <CameraCard title="กล้องเหนือที่ชั่ง" />
         </div>
-        {busy && <p className="muted">กำลังประมวลผล… ครั้งแรกบน Pi อาจนานเพราะโหลดโมเดล OCR</p>}
-        {error && <p className="danger-text">⚠ {error}</p>}
-        {elapsed !== null && !busy && <p className="refresh-note">เวลารวมจากหน้าเว็บ {ms(elapsed)}</p>}
-        {/* eslint-disable-next-line @next/next/no-img-element -- local preview of the uploaded file */}
-        {preview && <img src={preview} alt="ภาพที่เลือก" style={{ maxWidth: "100%", maxHeight: 360, objectFit: "contain", borderRadius: 12 }} />}
-      </section>
 
-      <CameraPanel />
-
-      {report && (
-        <>
-          <section className="content-section" style={{ display: "grid", gap: 12 }}>
-            <div className="section-heading"><div><p className="eyebrow">1 · OCR ({report.ocr.engine})</p><h2>ข้อความที่อ่านได้</h2></div>
-              <span className="summary-chip ready">ความมั่นใจเฉลี่ย {report.ocr.mean_confidence ?? "—"}</span></div>
-            {report.ocr.lines.length === 0 ? <p className="muted">ไม่พบข้อความ (ในระบบจริงจะเป็น RETRY_CAPTURE)</p> : (
-              <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                <thead><tr><th style={{ textAlign: "left" }}>บรรทัด</th><th style={{ textAlign: "right" }}>ความมั่นใจ</th></tr></thead>
-                <tbody>{report.ocr.lines.map((line, index) => (
-                  <tr key={index} style={{ borderTop: "1px solid rgba(127,127,127,.25)" }}>
-                    <td style={{ padding: "6px 0" }}>{line.text}</td>
-                    <td style={{ textAlign: "right", color: line.confidence < 0.8 ? "#c2410c" : undefined }}>{line.confidence.toFixed(3)}</td>
-                  </tr>))}</tbody>
-              </table>)}
-            {report.ocr.dropped_low_confidence > 0 && <p className="muted">ตัดบรรทัดความมั่นใจต่ำออก {report.ocr.dropped_low_confidence} บรรทัด</p>}
-          </section>
-
-          <section className="content-section" style={{ display: "grid", gap: 12 }}>
-            <div className="section-heading"><div><p className="eyebrow">2 · EXTRACTION (GEMINI)</p><h2>ข้อมูลผู้รับที่ AI แยกได้</h2></div>
-              {report.extraction && <span className={`summary-chip ${report.extraction.status === "OK" ? "ready" : "needs-attention"}`}>{report.extraction.status}{report.extraction.source ? ` · ${report.extraction.source}` : ""}</span>}</div>
-            {!useAi && !report.extraction && <p className="muted">ปิดการส่ง Gemini ไว้</p>}
-            {report.ai_error && <p className="danger-text">AI ใช้ไม่ได้: {report.ai_error} (ตรวจ ai/.env บนเครื่องที่รัน backend)</p>}
-            {report.extraction?.reason && <p className="muted">เหตุผล: <code>{report.extraction.reason}</code></p>}
-            {fields && (
-              <dl className="job-facts">{Object.entries(fields).map(([key, value]) => (
-                <div key={key}><dt>{fieldLabels[key] ?? key}</dt><dd>{Array.isArray(value) ? (value.length ? value.join(", ") : "—") : String(value ?? "—")}</dd></div>))}</dl>)}
-            {report.extraction && report.extraction.grounding_issues.length > 0 && (
-              <p className="danger-text">ค่าที่ไม่พบในข้อความ OCR: {report.extraction.grounding_issues.join(", ")}</p>)}
-          </section>
-
-          <section className="content-section" style={{ display: "grid", gap: 12 }}>
-            <div className="section-heading"><div><p className="eyebrow">3 · RESOLVE</p><h2>ผลเทียบทะเบียน → ช่อง</h2></div></div>
-            {report.resolution ? (
-              <dl className="job-facts">
-                <div><dt>ผล</dt><dd>{report.resolution.outcome}</dd></div>
-                <div><dt>ช่อง</dt><dd>{report.resolution.target_bin ?? "—"}</dd></div>
-                <div><dt>ห้อง / ชั้น</dt><dd>{report.resolution.resolved_room ?? "—"} / {report.resolution.resolved_floor ?? "—"}</dd></div>
-                <div><dt>เหตุผล</dt><dd><code>{report.resolution.reason_code}</code></dd></div>
-              </dl>) : <p className="muted">ยังไม่มีผล (ต้องได้ extraction = OK ก่อน)</p>}
-            <p className="refresh-note">ทะเบียน: {report.registry} · เวลา preprocess {ms(report.timings_ms.preprocess)} · OCR {ms(report.timings_ms.ocr)} · AI {ms(report.timings_ms.ai)} · resolve {ms(report.timings_ms.resolve)}</p>
-          </section>
-        </>
-      )}
-    </main>
+        <section className="card" aria-live="polite">
+          <SectionHead title="ผลลัพธ์" aside={elapsed !== null && !busy ? <span className="small muted">ใช้เวลา {seconds(elapsed)}</span> : undefined} />
+          {busy && <p className="muted">กำลังอ่าน… ครั้งแรกอาจนานเพราะโหลดโมเดล OCR (4–20 วิ)</p>}
+          {error && <p className="field-error">{error}</p>}
+          {!busy && !error && !report && <p className="chart-empty">เลือกภาพฉลากหรือถ่ายจากกล้อง ผลจะแสดงตรงนี้</p>}
+          {report && (
+            <>
+              <div className="hero" style={{ gap: 16, marginBottom: 8 }}>
+                <SortCode bin={bin} size="md" />
+                <div className="hero-body">
+                  <h2>{bin ? `ช่อง ${bin}` : res ? res.outcome : "ยังไม่มีผล"}{res?.resolved_floor != null ? ` · ชั้น ${res.resolved_floor}` : ""}</h2>
+                  <p className="muted">{res ? reasonText(res.reason_code) : "ต้องได้ข้อมูลผู้รับก่อนจึงเทียบทะเบียนได้"} <span className="code">{res?.reason_code}</span></p>
+                </div>
+              </div>
+              <details className="disclosure" open>
+                <summary>1  ข้อความที่อ่านได้ ({report.ocr.engine}) ความมั่นใจเฉลี่ย {report.ocr.mean_confidence ?? "—"}</summary>
+                {report.ocr.lines.length === 0 ? <p className="muted">ไม่พบข้อความ ในระบบจริงจะขอถ่ายใหม่</p> : (
+                  <div className="ocr-lines">{report.ocr.lines.map((line, i) => (
+                    <div key={i} className={line.confidence < 0.6 ? "low" : ""}><span>{line.text}</span><span className="mono-num">{line.confidence.toFixed(2)}</span></div>
+                  ))}</div>
+                )}
+                {report.ocr.dropped_low_confidence > 0 && <p className="small muted">ตัดบรรทัดความมั่นใจต่ำออก {report.ocr.dropped_low_confidence} บรรทัด</p>}
+              </details>
+              <details className="disclosure" open={Boolean(fields)}>
+                <summary>2  ข้อมูลผู้รับ (Gemini){report.extraction ? ` · ${report.extraction.status}` : ""}</summary>
+                {!useAi && !report.extraction && <p className="muted">ปิดการใช้ Gemini ไว้</p>}
+                {report.ai_error && <p className="field-error">Gemini ใช้ไม่ได้: {report.ai_error} ตรวจ ai/.env บนคอม</p>}
+                {fields && <dl className="facts">{Object.entries(fields).map(([key, value]) => (
+                  <div key={key}><dt>{fieldLabels[key] ?? key}</dt><dd>{Array.isArray(value) ? (value.length ? value.join(", ") : "—") : String(value ?? "—")}</dd></div>))}</dl>}
+                {report.extraction && report.extraction.grounding_issues.length > 0 && <p className="field-error">ค่าที่ไม่พบในข้อความ OCR: {report.extraction.grounding_issues.join(", ")}</p>}
+              </details>
+              <details className="disclosure">
+                <summary>3  เทียบกับทะเบียน</summary>
+                {res ? <dl className="facts">
+                  <div><dt>ผล</dt><dd>{res.outcome}</dd></div>
+                  <div><dt>ห้อง / ชั้น</dt><dd>{res.resolved_room ?? "—"} / {res.resolved_floor ?? "—"}</dd></div>
+                  <div><dt>ทะเบียน</dt><dd>{report.registry}</dd></div>
+                </dl> : <p className="muted">ยังไม่มีผล</p>}
+                <p className="small muted">เตรียมภาพ {seconds(report.timings_ms.preprocess)} · OCR {seconds(report.timings_ms.ocr)} · AI {seconds(report.timings_ms.ai)} · เทียบทะเบียน {seconds(report.timings_ms.resolve)}</p>
+              </details>
+            </>
+          )}
+        </section>
+      </div>
+    </>
   );
 }

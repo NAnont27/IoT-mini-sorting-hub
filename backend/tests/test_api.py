@@ -85,6 +85,12 @@ class ApiTests(unittest.TestCase):
         for bad in ("page=0", "page=x", "page_size=0", "page_size=101"):
             self.assertEqual(self.client.get("/api/jobs?" + bad).status_code, 400, bad)
 
+    def test_job_summary_uses_bangkok_day_start(self):
+        hub.Store.return_value.summary.return_value = {"today": {}, "all": {}}
+        self.assertEqual(self.client.get("/api/jobs/summary").status_code, 200)
+        since = hub.Store.return_value.summary.call_args[0][0]
+        self.assertTrue(since.endswith("T17:00:00+00:00"), since)
+
         response = self.client.get("/api/jobs?q=" + "x" * 121)
         self.assertEqual(response.status_code, 400)
 

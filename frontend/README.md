@@ -5,7 +5,12 @@ Next.js App Router + TypeScript + Tailwind CSS โดยใช้ Webpack แล
 ```text
 src/
 ├── app/                         # routes, layout, globals.css
-├── features/dashboard/          # Dashboard, SettingsPanel, JobsPanel, HistoryPanel
+├── components/                 # AppShell (แถบซ้าย/แถบบน/ปุ่มหยุด), ui (SortCode, Stepper, StatCard, Banner), CameraCard, Icon
+├── features/operate/           # หน้าคัดแยก /
+├── features/setup/             # หน้าตั้งค่า /setup (เซนเซอร์, ขีดจำกัด, สายพาน, ตัวปัด, โหมด)
+├── features/data/              # หน้าข้อมูล /data (ยอด, ประวัติงาน, กราฟ)
+├── features/ocr-test/          # หน้าทดสอบ OCR /ocr-test
+├── lib/hub/                    # HubProvider (poll /api/status), labels (ข้อความไทย), useLocal (ธีม)
 ├── lib/api/client.ts            # HTTP client / errors / timeout
 └── types/hub.ts                  # response and domain types
 ```
